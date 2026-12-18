@@ -1,0 +1,640 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+using Mfb.Gui.Common;
+using Mfb.Gui.Controls;
+using Mfb.Gui.Pages;
+using Mfb.Gui.Services;
+
+namespace Mfb.Gui.Forms
+{
+    /// <summary>
+    /// 主窗口外壳：顶部工具栏 + 左侧导航 + 页面容器 + 底部状态栏。
+    /// </summary>
+    public class MainForm : Form
+    {
+        private const int DwmwaUseImmersiveDarkMode = 20;
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute,
+            ref int attributeValue, int attributeSize);
+
+        private readonly UartService _uart = new UartService();
+        private readonly List<NavButton> _navButtons = new List<NavButton>();
+        private readonly Dictionary<NavIcon, NavButton> _navMap = new Dictionary<NavIcon, NavButton>();
+        private readonly Dictionary<NavIcon, UserControl> _pages = new Dictionary<NavIcon, UserControl>();
+
+        private OverviewPage _overviewPage;
+        private UartPage _uartPage;
+        private ComboBox _portCombo;
+        private StatusPill _connectPill;
+        private FlatButton _connectButton;
+        private Panel _contentPanel;
+        private Label _statusConnLabel;
+        private Label _statusCounterLabel;
+        private Label _sidebarStatusLabel;
+
+        public MainForm()
+        {
+            Text = "MFB Studio — STM32F103 Multi-Function Board Utility";
+            ClientSize = new Size(1400, 800);
+            MinimumSize = new Size(1220, 740);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Theme.Background;
+            Font = Theme.BaseFont;
+            DoubleBuffered = true;
+
+            InitPages();
+            BuildLayout();
+            AddPagesToContent();
+            ShowPage(NavIcon.Overview);
+
+            _uart.StatusChanged += OnUartStatusChanged;
+            _uart.ErrorOccurred += OnUartErrorOccurred;
+
+            RefreshPorts();
+            UpdateConnectionUi(false, string.Empty);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                int enabled = 1;
+                DwmSetWindowAttribute(Handle, DwmwaUseImmersiveDarkMode, ref enabled, sizeof(int));
+            }
+            catch
+            {
+                /* 旧系统不支持深色标题栏时忽略，不影响功能 */
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            _uart.Close();
+            base.OnFormClosing(e);
+        }
+
+        private void InitPages()
+        {
+            _overviewPage = new OverviewPage();
+            _overviewPage.RefreshRequested += delegate
+            {
+                RefreshPorts();
+            };
+            _uartPage = new UartPage(_uart);
+            _uartPage.CountersChanged += OnCountersChanged;
+
+            _pages[NavIcon.Overview] = _overviewPage;
+            _pages[NavIcon.Uart] = _uartPage;
+            _pages[NavIcon.I2c] = new PlaceholderPage(
+                "I2C 调试器",
+                "USB ↔ I2C1 · PB6 (SCL) / PB7 (SDA) · 板载上拉 4.7 kΩ · 最高 400 kHz",
+                "规划中",
+                Theme.Yellow,
+                "当前固件为固定 64 字节帧桥接（最多 61 B 数据 + CRC16）；总线扫描与寄存器读写需要固件增加命令协议。",
+                new string[]
+                {
+                    "主机 / 从机角色切换（100 kHz / 400 kHz）",
+                    "总线扫描、设备地址探测",
+                    "寄存器读写与事务记录（ACK / NACK）",
+                    "从机模式本机地址 0x30"
+                });
+            _pages[NavIcon.Spi] = new PlaceholderPage(
+                "SPI 调试器",
+                "USB ↔ SPI2 · PB12 (CS) / PB13 (SCK) / PB14 (MISO) / PB15 (MOSI)",
+                "规划中",
+                Theme.Yellow,
+                "当前固件为固定 64 字节帧桥接（最多 61 B 数据 + CRC16），主机每 2 ms 轮询；Mode 0-3 与可变长度传输需要固件增加命令协议。",
+                new string[]
+                {
+                    "主机 / 从机角色切换，Mode 0-3（CPOL / CPHA）",
+                    "时钟预分频、CS 自动 / 手动、MSB / LSB 位序",
+                    "全双工 TX / RX 传输与回环测试",
+                    "传输记录与 CRC16 校验"
+                });
+            _pages[NavIcon.Daplink] = new PlaceholderPage(
+                "DAPLink · SWD 调试",
+                "简易 CMSIS-DAP · SWD: PA13 (SWDIO) / PA14 (SWCLK) / nRESET",
+                "规划中",
+                Theme.TextDim,
+                "DAPLink 模式作为 CMSIS-DAP HID 设备枚举，除本页调试面板外，也可被 Keil MDK / OpenOCD 直接识别使用。",
+                new string[]
+                {
+                    "目标连接、复位 / 暂停 / 运行控制",
+                    "内存读写与 hexdump 查看",
+                    "Flash 选择文件、擦除、烧录、校验",
+                    "目标电压与 DP IDCODE 识别"
+                });
+            _pages[NavIcon.Bootloader] = new PlaceholderPage(
+                "Bootloader 固件升级",
+                "USB DFU / IAP 升级 · STM32F103C8T6 · 64 KB Flash",
+                "规划中",
+                Theme.TextDim,
+                "分区布局为建议方案（Bootloader 16 KB / APP 46 KB / 参数区 2 KB），升级协议确定后再细化界面。",
+                new string[]
+                {
+                    "读取当前固件版本、大小与 CRC32",
+                    "选择固件文件并校验固件头",
+                    "进入 Bootloader → 擦除 → 写入 → 校验",
+                    "清除升级标志并跳转 APP"
+                });
+            _pages[NavIcon.Logs] = new PlaceholderPage(
+                "运行日志",
+                "全局操作日志 · 导出为 txt / csv",
+                "规划中",
+                Theme.TextDim,
+                "后续把所有页面的操作记录汇总到这里，支持按关键字过滤和导出。",
+                new string[]
+                {
+                    "记录设备连接、断开与异常",
+                    "记录发包 / 收包摘要",
+                    "按关键字过滤与导出"
+                });
+            _pages[NavIcon.Settings] = new PlaceholderPage(
+                "设置",
+                "界面主题、默认串口参数、日志路径、固件文件路径",
+                "规划中",
+                Theme.TextDim,
+                "配置保存到 settings.json，启动时自动加载。",
+                new string[]
+                {
+                    "默认串口参数（波特率 / 数据位 / 校验 / 停止位）",
+                    "日志与固件文件默认目录",
+                    "界面缩放与字体"
+                });
+        }
+
+        private void BuildLayout()
+        {
+            TableLayoutPanel root = new TableLayoutPanel();
+            root.Dock = DockStyle.Fill;
+            root.BackColor = Theme.Background;
+            root.ColumnCount = 1;
+            root.RowCount = 3;
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            Controls.Add(root);
+
+            root.Controls.Add(CreateToolbar(), 0, 0);
+            root.Controls.Add(CreateBody(), 0, 1);
+            root.Controls.Add(CreateStatusBar(), 0, 2);
+        }
+
+        private Panel CreateToolbar()
+        {
+            Panel toolbar = new Panel();
+            toolbar.Dock = DockStyle.Fill;
+            toolbar.BackColor = Theme.Toolbar;
+            toolbar.Margin = new Padding(0);
+            toolbar.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.Border))
+                {
+                    e.Graphics.DrawLine(pen, 0, toolbar.Height - 1, toolbar.Width, toolbar.Height - 1);
+                }
+            };
+
+            FlowLayoutPanel left = new FlowLayoutPanel();
+            left.Dock = DockStyle.Left;
+            left.AutoSize = true;
+            left.FlowDirection = FlowDirection.LeftToRight;
+            left.WrapContents = false;
+            left.BackColor = Theme.Toolbar;
+            left.Padding = new Padding(14, 10, 0, 0);
+            toolbar.Controls.Add(left);
+
+            Label deviceLabel = CreateToolbarLabel("USB 设备", Theme.TextMuted, Theme.SmallFont);
+            deviceLabel.Margin = new Padding(0, 8, 6, 0);
+            left.Controls.Add(deviceLabel);
+
+            _portCombo = new ComboBox();
+            _portCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+            _portCombo.FlatStyle = FlatStyle.Flat;
+            _portCombo.BackColor = Theme.Input;
+            _portCombo.ForeColor = Theme.Text;
+            _portCombo.Font = Theme.BaseFont;
+            _portCombo.Width = 228;
+            _portCombo.Margin = new Padding(0, 2, 6, 0);
+            left.Controls.Add(_portCombo);
+
+            FlatButton refreshButton = new FlatButton();
+            refreshButton.Text = "刷新";
+            refreshButton.Size = new Size(54, 30);
+            refreshButton.Margin = new Padding(0, 1, 8, 0);
+            refreshButton.Click += delegate
+            {
+                RefreshPorts();
+            };
+            left.Controls.Add(refreshButton);
+
+            _connectPill = new StatusPill();
+            _connectPill.SetPill("未连接", Theme.TextDim, Theme.TextMuted,
+                Theme.PanelAlt, Theme.Border);
+            _connectPill.Margin = new Padding(0, 4, 8, 0);
+            left.Controls.Add(_connectPill);
+
+            _connectButton = new FlatButton();
+            _connectButton.Text = "连接";
+            _connectButton.ButtonStyle = FlatButtonStyle.Primary;
+            _connectButton.Size = new Size(64, 30);
+            _connectButton.Margin = new Padding(0, 0, 0, 0);
+            _connectButton.Click += delegate
+            {
+                OnConnectClicked();
+            };
+            left.Controls.Add(_connectButton);
+
+            FlowLayoutPanel right = new FlowLayoutPanel();
+            right.Dock = DockStyle.Right;
+            right.AutoSize = true;
+            right.FlowDirection = FlowDirection.LeftToRight;
+            right.WrapContents = false;
+            right.BackColor = Theme.Toolbar;
+            right.Padding = new Padding(0, 14, 14, 0);
+            toolbar.Controls.Add(right);
+
+            StatusPill usbPill = new StatusPill();
+            usbPill.ShowDot = false;
+            usbPill.SetPill("USB CDC · FS 12 Mbps", Theme.TextDim, Theme.TextMuted,
+                Theme.PanelAlt, Theme.Border);
+            usbPill.Margin = new Padding(0, 0, 7, 0);
+            right.Controls.Add(usbPill);
+
+            StatusPill boardPill = new StatusPill();
+            boardPill.ShowDot = false;
+            boardPill.SetPill("STM32F103C8T6", Theme.TextDim, Theme.TextMuted,
+                Theme.PanelAlt, Theme.Border);
+            boardPill.Margin = new Padding(0, 0, 7, 0);
+            right.Controls.Add(boardPill);
+
+            StatusPill versionPill = new StatusPill();
+            versionPill.ShowDot = false;
+            versionPill.SetPill("FW 待读取", Theme.TextDim, Theme.TextMuted,
+                Theme.PanelAlt, Theme.Border);
+            right.Controls.Add(versionPill);
+
+            return toolbar;
+        }
+
+        private static Label CreateToolbarLabel(string text, Color color, Font font)
+        {
+            Label label = new Label();
+            label.Text = text;
+            label.ForeColor = color;
+            label.BackColor = Theme.Toolbar;
+            label.Font = font;
+            label.AutoSize = true;
+            label.UseMnemonic = false;
+            return label;
+        }
+
+        private TableLayoutPanel CreateBody()
+        {
+            TableLayoutPanel body = new TableLayoutPanel();
+            body.Dock = DockStyle.Fill;
+            body.BackColor = Theme.Background;
+            body.Margin = new Padding(0);
+            body.ColumnCount = 2;
+            body.RowCount = 1;
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 196F));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            body.Controls.Add(CreateSidebar(), 0, 0);
+
+            _contentPanel = new Panel();
+            _contentPanel.Dock = DockStyle.Fill;
+            _contentPanel.BackColor = Theme.Background;
+            _contentPanel.Margin = new Padding(0);
+            body.Controls.Add(_contentPanel, 1, 0);
+
+            return body;
+        }
+
+        private TableLayoutPanel CreateSidebar()
+        {
+            TableLayoutPanel sidebar = new TableLayoutPanel();
+            sidebar.Dock = DockStyle.Fill;
+            sidebar.BackColor = Theme.Sidebar;
+            sidebar.Margin = new Padding(0);
+            sidebar.Padding = new Padding(10, 10, 10, 8);
+            sidebar.ColumnCount = 1;
+            sidebar.RowCount = 2;
+            sidebar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            sidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 112F));
+
+            FlowLayoutPanel navFlow = new FlowLayoutPanel();
+            navFlow.Dock = DockStyle.Fill;
+            navFlow.BackColor = Theme.Sidebar;
+            navFlow.FlowDirection = FlowDirection.TopDown;
+            navFlow.WrapContents = false;
+            navFlow.Margin = new Padding(0);
+            sidebar.Controls.Add(navFlow, 0, 0);
+
+            AddGroupLabel(navFlow, "工具");
+            AddNavButton(navFlow, NavIcon.Overview, "概览", string.Empty);
+            AddNavButton(navFlow, NavIcon.Uart, "USB-UART", string.Empty);
+            AddNavButton(navFlow, NavIcon.I2c, "I2C 调试", string.Empty);
+            AddNavButton(navFlow, NavIcon.Spi, "SPI 调试", string.Empty);
+            AddNavButton(navFlow, NavIcon.Daplink, "DAPLink", "规划");
+            AddNavButton(navFlow, NavIcon.Bootloader, "Bootloader", "规划");
+
+            AddGroupLabel(navFlow, "系统");
+            AddNavButton(navFlow, NavIcon.Logs, "运行日志", string.Empty);
+            AddNavButton(navFlow, NavIcon.Settings, "设置", string.Empty);
+
+            sidebar.Controls.Add(CreateSidebarDeviceCard(), 0, 1);
+            return sidebar;
+        }
+
+        private static void AddGroupLabel(FlowLayoutPanel parent, string text)
+        {
+            Label label = new Label();
+            label.Text = text;
+            label.Font = Theme.SmallFont;
+            label.ForeColor = Color.FromArgb(0x55, 0x5B, 0x64);
+            label.BackColor = Theme.Sidebar;
+            label.AutoSize = false;
+            label.Size = new Size(172, 24);
+            label.TextAlign = ContentAlignment.MiddleLeft;
+            label.UseMnemonic = false;
+            label.Margin = new Padding(6, 6, 0, 4);
+            parent.Controls.Add(label);
+        }
+
+        private void AddNavButton(FlowLayoutPanel parent, NavIcon icon, string text, string badge)
+        {
+            NavButton button = new NavButton();
+            button.Icon = icon;
+            button.Text = text;
+            button.BadgeText = badge;
+            button.Size = new Size(172, 36);
+            button.Margin = new Padding(0, 0, 0, 2);
+            button.Click += delegate
+            {
+                ShowPage(icon);
+            };
+            parent.Controls.Add(button);
+            _navButtons.Add(button);
+            _navMap[icon] = button;
+        }
+
+        private CardPanel CreateSidebarDeviceCard()
+        {
+            CardPanel card = new CardPanel();
+            card.Dock = DockStyle.Fill;
+            card.Margin = new Padding(0, 8, 0, 0);
+            card.FillColor = Theme.Panel;
+            card.BorderColor = Theme.Border;
+            card.BackColor = Theme.Sidebar;
+
+            _sidebarStatusLabel = new Label();
+            _sidebarStatusLabel.Text = "● 未连接";
+            _sidebarStatusLabel.Font = Theme.SmallFont;
+            _sidebarStatusLabel.ForeColor = Theme.TextMuted;
+            _sidebarStatusLabel.BackColor = Theme.Panel;
+            _sidebarStatusLabel.AutoSize = true;
+            _sidebarStatusLabel.UseMnemonic = false;
+            _sidebarStatusLabel.Location = new Point(12, 10);
+            card.Controls.Add(_sidebarStatusLabel);
+
+            Label name = new Label();
+            name.Text = "STM32F103C8T6";
+            name.Font = Theme.BaseFontBold;
+            name.ForeColor = Theme.TextBright;
+            name.BackColor = Theme.Panel;
+            name.AutoSize = true;
+            name.UseMnemonic = false;
+            name.Location = new Point(12, 32);
+            card.Controls.Add(name);
+
+            Label sub = new Label();
+            sub.Text = "多功能板 · USB CDC";
+            sub.Font = Theme.SmallFont;
+            sub.ForeColor = Theme.TextMuted;
+            sub.BackColor = Theme.Panel;
+            sub.AutoSize = true;
+            sub.UseMnemonic = false;
+            sub.Location = new Point(12, 54);
+            card.Controls.Add(sub);
+
+            Label leds = new Label();
+            leds.Text = "LED  PC13 / PC14 / PC15";
+            leds.Font = Theme.MonoSmallFont;
+            leds.ForeColor = Theme.TextDim;
+            leds.BackColor = Theme.Panel;
+            leds.AutoSize = true;
+            leds.UseMnemonic = false;
+            leds.Location = new Point(12, 78);
+            card.Controls.Add(leds);
+
+            return card;
+        }
+
+        private Panel CreateStatusBar()
+        {
+            Panel statusBar = new Panel();
+            statusBar.Dock = DockStyle.Fill;
+            statusBar.BackColor = Theme.StatusBar;
+            statusBar.Margin = new Padding(0);
+            statusBar.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(Theme.Border))
+                {
+                    e.Graphics.DrawLine(pen, 0, 0, statusBar.Width, 0);
+                }
+            };
+
+            FlowLayoutPanel left = new FlowLayoutPanel();
+            left.Dock = DockStyle.Left;
+            left.AutoSize = true;
+            left.FlowDirection = FlowDirection.LeftToRight;
+            left.WrapContents = false;
+            left.BackColor = Theme.StatusBar;
+            left.Padding = new Padding(14, 6, 0, 0);
+            statusBar.Controls.Add(left);
+
+            _statusConnLabel = new Label();
+            _statusConnLabel.Text = "● 未连接";
+            _statusConnLabel.Font = Theme.SmallFont;
+            _statusConnLabel.ForeColor = Theme.TextMuted;
+            _statusConnLabel.BackColor = Theme.StatusBar;
+            _statusConnLabel.AutoSize = true;
+            _statusConnLabel.UseMnemonic = false;
+            _statusConnLabel.Margin = new Padding(0, 0, 14, 0);
+            left.Controls.Add(_statusConnLabel);
+
+            left.Controls.Add(CreateStatusLabel("STM32F103C8T6", Theme.TextDim));
+            left.Controls.Add(CreateStatusLabel("USB CDC · FS 12 Mbps", Theme.TextDim));
+
+            FlowLayoutPanel right = new FlowLayoutPanel();
+            right.Dock = DockStyle.Right;
+            right.AutoSize = true;
+            right.FlowDirection = FlowDirection.LeftToRight;
+            right.WrapContents = false;
+            right.BackColor = Theme.StatusBar;
+            right.Padding = new Padding(0, 6, 14, 0);
+            statusBar.Controls.Add(right);
+
+            _statusCounterLabel = new Label();
+            _statusCounterLabel.Text = "RX 0 B · TX 0 B";
+            _statusCounterLabel.Font = Theme.MonoSmallFont;
+            _statusCounterLabel.ForeColor = Theme.TextDim;
+            _statusCounterLabel.BackColor = Theme.StatusBar;
+            _statusCounterLabel.AutoSize = true;
+            _statusCounterLabel.UseMnemonic = false;
+            _statusCounterLabel.Margin = new Padding(0, 0, 14, 0);
+            right.Controls.Add(_statusCounterLabel);
+            right.Controls.Add(CreateStatusLabel("MFB Studio v0.1.0", Theme.TextMuted));
+
+            return statusBar;
+        }
+
+        private static Label CreateStatusLabel(string text, Color color)
+        {
+            Label label = new Label();
+            label.Text = text;
+            label.Font = Theme.SmallFont;
+            label.ForeColor = color;
+            label.BackColor = Theme.StatusBar;
+            label.AutoSize = true;
+            label.UseMnemonic = false;
+            label.Margin = new Padding(0, 0, 14, 0);
+            return label;
+        }
+
+        private void AddPagesToContent()
+        {
+            foreach (UserControl page in _pages.Values)
+            {
+                page.Dock = DockStyle.Fill;
+                page.Visible = false;
+                _contentPanel.Controls.Add(page);
+            }
+        }
+
+        private void ShowPage(NavIcon icon)
+        {
+            UserControl target;
+            if (!_pages.TryGetValue(icon, out target))
+            {
+                return;
+            }
+
+            foreach (UserControl page in _pages.Values)
+            {
+                page.Visible = (page == target);
+            }
+            target.BringToFront();
+
+            NavButton activeButton;
+            if (_navMap.TryGetValue(icon, out activeButton))
+            {
+                foreach (NavButton button in _navButtons)
+                {
+                    button.Active = (button == activeButton);
+                }
+            }
+        }
+
+        private void RefreshPorts()
+        {
+            string selected = _portCombo.SelectedItem as string;
+            string[] ports = _uart.GetPortNames();
+
+            _portCombo.Items.Clear();
+            _portCombo.Items.AddRange(ports);
+            if (ports.Length > 0)
+            {
+                int index = Array.IndexOf(ports, selected);
+                _portCombo.SelectedIndex = index >= 0 ? index : 0;
+            }
+        }
+
+        private void OnConnectClicked()
+        {
+            if (_uart.IsOpen)
+            {
+                _uartPage.ClosePort();
+                return;
+            }
+
+            string portName = _portCombo.SelectedItem as string;
+            if (string.IsNullOrEmpty(portName))
+            {
+                _connectPill.SetPill("未检测到设备", Theme.Yellow, Theme.Yellow,
+                    UiUtils.Blend(Theme.Toolbar, Theme.Yellow, 0.10F),
+                    UiUtils.Blend(Theme.Toolbar, Theme.Yellow, 0.38F));
+                return;
+            }
+
+            if (!_uartPage.OpenPort(portName))
+            {
+                UpdateConnectionUi(false, string.Empty);
+            }
+        }
+
+        private void OnUartStatusChanged(string status)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<string>(OnUartStatusChanged), status);
+                return;
+            }
+            UpdateConnectionUi(_uart.IsOpen, _uart.PortName);
+        }
+
+        private void OnUartErrorOccurred(string message)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<string>(OnUartErrorOccurred), message);
+                return;
+            }
+            UpdateConnectionUi(false, string.Empty);
+            _statusConnLabel.Text = "● 串口断开，详见接收区日志";
+            _statusConnLabel.ForeColor = Theme.Red;
+        }
+
+        private void OnCountersChanged(int rxBytes, int txBytes)
+        {
+            _statusCounterLabel.Text = string.Format("RX {0:N0} B · TX {1:N0} B", rxBytes, txBytes);
+        }
+
+        private void UpdateConnectionUi(bool connected, string portName)
+        {
+            if (connected)
+            {
+                _connectPill.SetPill("已连接", Theme.Green, Theme.Green,
+                    UiUtils.Blend(Theme.Toolbar, Theme.Green, 0.12F),
+                    UiUtils.Blend(Theme.Toolbar, Theme.Green, 0.40F));
+                _connectButton.Text = "断开";
+                _connectButton.ButtonStyle = FlatButtonStyle.Default;
+                _statusConnLabel.Text = string.Format("● 已连接 · {0}", portName);
+                _statusConnLabel.ForeColor = Theme.Green;
+                _sidebarStatusLabel.Text = string.Format("● 已连接 · {0}", portName);
+                _sidebarStatusLabel.ForeColor = Theme.Green;
+            }
+            else
+            {
+                _connectPill.SetPill("未连接", Theme.TextDim, Theme.TextMuted,
+                    Theme.PanelAlt, Theme.Border);
+                _connectButton.Text = "连接";
+                _connectButton.ButtonStyle = FlatButtonStyle.Primary;
+                _statusConnLabel.Text = "● 未连接";
+                _statusConnLabel.ForeColor = Theme.TextMuted;
+                _sidebarStatusLabel.Text = "● 未连接";
+                _sidebarStatusLabel.ForeColor = Theme.TextMuted;
+            }
+            _overviewPage.SetConnectionState(connected, portName);
+        }
+    }
+}

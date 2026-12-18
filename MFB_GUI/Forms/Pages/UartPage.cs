@@ -1,0 +1,970 @@
+using System;
+using System.Drawing;
+using System.Globalization;
+using System.IO.Ports;
+using System.Text;
+using System.Windows.Forms;
+
+using Mfb.Gui.Common;
+using Mfb.Gui.Controls;
+using Mfb.Gui.Services;
+
+namespace Mfb.Gui.Pages
+{
+    /// <summary>
+    /// USB-UART 透传页：配置串口参数、收发数据与流量统计。
+    /// 只做界面绑定与数据展示，串口操作全部交给 UartService。
+    /// </summary>
+    public class UartPage : UserControl
+    {
+        private const int MaxReceiveLines = 2000;
+
+        private readonly UartService _uart;
+
+        private Panel _headerPanel;
+        private StatusPill _pageStatusPill;
+        private FlatButton _clearButton;
+        private ComboBox _baudCombo;
+        private ComboBox _dataBitsCombo;
+        private ComboBox _parityCombo;
+        private ComboBox _stopBitsCombo;
+        private RichTextBox _receiveBox;
+        private TextBox _sendBox;
+        private DarkCheckBox _hexReceiveCheck;
+        private DarkCheckBox _timestampCheck;
+        private DarkCheckBox _autoScrollCheck;
+        private DarkCheckBox _hexSendCheck;
+        private DarkCheckBox _newLineCheck;
+        private Label _rxTxLabel;
+        private Label _statRxValue;
+        private Label _statTxValue;
+        private Label _paramPortValue;
+        private Label _paramBaudValue;
+        private Label _paramFormatValue;
+        private Label _paramStateValue;
+        private int _rxBytes;
+        private int _txBytes;
+
+        /// <summary>
+        /// RX/TX 字节计数变化时触发，参数依次为接收字节数、发送字节数。
+        /// </summary>
+        public event Action<int, int> CountersChanged;
+
+        /// <summary>
+        /// 串口当前是否已打开。
+        /// </summary>
+        public bool IsOpen
+        {
+            get { return _uart.IsOpen; }
+        }
+
+        /// <summary>
+        /// 创建 USB-UART 页并共享外部传入的串口服务。
+        /// </summary>
+        public UartPage(UartService uart)
+        {
+            _uart = uart;
+
+            BackColor = Theme.Background;
+            Dock = DockStyle.Fill;
+            Padding = new Padding(22, 18, 22, 16);
+
+            BuildLayout();
+
+            _uart.DataReceived += OnDataReceived;
+            _uart.StatusChanged += OnServiceStatusChanged;
+            _uart.ErrorOccurred += OnServiceErrorOccurred;
+
+            UpdateConnectionUi(false);
+        }
+
+        /// <summary>
+        /// 按当前参数栏配置打开指定串口，失败时在接收区打印原因并返回 false。
+        /// </summary>
+        public bool OpenPort(string portName)
+        {
+            if (string.IsNullOrEmpty(portName))
+            {
+                AppendSystemLine("未选择串口设备，请先刷新设备列表", Theme.Yellow);
+                return false;
+            }
+
+            int baudRate;
+            if (!int.TryParse(_baudCombo.Text, out baudRate) || baudRate <= 0)
+            {
+                AppendSystemLine("波特率无效: " + _baudCombo.Text, Theme.Yellow);
+                return false;
+            }
+
+            int dataBits;
+            if (!int.TryParse(_dataBitsCombo.Text, out dataBits))
+            {
+                dataBits = 8;
+            }
+
+            Parity parity = Parity.None;
+            if (_parityCombo.Text == "Odd")
+            {
+                parity = Parity.Odd;
+            }
+            else if (_parityCombo.Text == "Even")
+            {
+                parity = Parity.Even;
+            }
+
+            StopBits stopBits = StopBits.One;
+            if (_stopBitsCombo.Text == "1.5")
+            {
+                stopBits = StopBits.OnePointFive;
+            }
+            else if (_stopBitsCombo.Text == "2")
+            {
+                stopBits = StopBits.Two;
+            }
+
+            try
+            {
+                _uart.Open(portName, baudRate, dataBits, parity, stopBits);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppendSystemLine(string.Format("打开 {0} 失败: {1}", portName, ex.Message), Theme.Red);
+                UpdateConnectionUi(false);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 关闭串口。
+        /// </summary>
+        public void ClosePort()
+        {
+            _uart.Close();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _uart.DataReceived -= OnDataReceived;
+                _uart.StatusChanged -= OnServiceStatusChanged;
+                _uart.ErrorOccurred -= OnServiceErrorOccurred;
+            }
+            base.Dispose(disposing);
+        }
+
+        private void BuildLayout()
+        {
+            TableLayoutPanel root = new TableLayoutPanel();
+            root.Dock = DockStyle.Fill;
+            root.BackColor = Theme.Background;
+            root.ColumnCount = 1;
+            root.RowCount = 3;
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58F));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            Controls.Add(root);
+
+            root.Controls.Add(CreateHeader(), 0, 0);
+            root.Controls.Add(CreateConfigBar(), 0, 1);
+
+            TableLayoutPanel mainGrid = new TableLayoutPanel();
+            mainGrid.Dock = DockStyle.Fill;
+            mainGrid.BackColor = Theme.Background;
+            mainGrid.Margin = new Padding(0, 8, 0, 0);
+            mainGrid.ColumnCount = 2;
+            mainGrid.RowCount = 1;
+            mainGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            mainGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300F));
+            mainGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            root.Controls.Add(mainGrid, 0, 2);
+
+            TableLayoutPanel leftColumn = new TableLayoutPanel();
+            leftColumn.Dock = DockStyle.Fill;
+            leftColumn.BackColor = Theme.Background;
+            leftColumn.Margin = new Padding(0, 0, 12, 0);
+            leftColumn.ColumnCount = 1;
+            leftColumn.RowCount = 2;
+            leftColumn.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            leftColumn.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            leftColumn.RowStyles.Add(new RowStyle(SizeType.Absolute, 166F));
+            mainGrid.Controls.Add(leftColumn, 0, 0);
+
+            leftColumn.Controls.Add(CreateReceiveCard(), 0, 0);
+            leftColumn.Controls.Add(CreateSendCard(), 0, 1);
+            mainGrid.Controls.Add(CreateRightColumn(), 1, 0);
+        }
+
+        private Panel CreateHeader()
+        {
+            Panel header = new Panel();
+            header.Dock = DockStyle.Fill;
+            header.BackColor = Theme.Background;
+            header.Margin = new Padding(0);
+            _headerPanel = header;
+
+            Label title = new Label();
+            title.Text = "USB-UART 透传";
+            title.Font = Theme.TitleFont;
+            title.ForeColor = Theme.TextBright;
+            title.BackColor = Theme.Background;
+            title.AutoSize = true;
+            title.UseMnemonic = false;
+            title.Location = new Point(0, 0);
+
+            Label subtitle = new Label();
+            subtitle.Text = "USB CDC ↔ USART1 · PA9 (TX) / PA10 (RX) · 固件 v1.2.0 已支持";
+            subtitle.Font = Theme.MonoSmallFont;
+            subtitle.ForeColor = Theme.TextMuted;
+            subtitle.BackColor = Theme.Background;
+            subtitle.AutoSize = true;
+            subtitle.UseMnemonic = false;
+            subtitle.Location = new Point(0, 30);
+
+            header.Controls.Add(title);
+            header.Controls.Add(subtitle);
+
+            _pageStatusPill = new StatusPill();
+            _pageStatusPill.Location = new Point(500, 5);
+            header.Controls.Add(_pageStatusPill);
+
+            _clearButton = new FlatButton();
+            _clearButton.Text = "清空接收";
+            _clearButton.Size = new Size(78, 30);
+            _clearButton.Click += delegate
+            {
+                _receiveBox.Clear();
+            };
+            header.Controls.Add(_clearButton);
+
+            header.Resize += delegate
+            {
+                LayoutHeaderButtons();
+            };
+            return header;
+        }
+
+        private void LayoutHeaderButtons()
+        {
+            if (_headerPanel == null || _clearButton == null || _pageStatusPill == null)
+            {
+                return;
+            }
+            int buttonX = _headerPanel.Width - _clearButton.Width;
+            _clearButton.Location = new Point(buttonX, 2);
+            _pageStatusPill.Location = new Point(buttonX - _pageStatusPill.Width - 10, 5);
+        }
+
+        private CardPanel CreateConfigBar()
+        {
+            CardPanel card = new CardPanel();
+            card.Dock = DockStyle.Fill;
+            card.Margin = new Padding(0, 2, 0, 10);
+            card.BackColor = Theme.Background;
+
+            FlowLayoutPanel flow = new FlowLayoutPanel();
+            flow.Dock = DockStyle.Fill;
+            flow.BackColor = Theme.Panel;
+            flow.FlowDirection = FlowDirection.LeftToRight;
+            flow.WrapContents = false;
+            flow.Padding = new Padding(14, 8, 14, 6);
+            card.Controls.Add(flow);
+
+            _baudCombo = CreateCombo(new object[]
+            {
+                "9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600"
+            }, 92, 4);
+            _baudCombo.DropDownStyle = ComboBoxStyle.DropDown;
+            flow.Controls.Add(CreateFieldLabel("波特率"));
+            flow.Controls.Add(_baudCombo);
+
+            _dataBitsCombo = CreateCombo(new object[] { "5", "6", "7", "8" }, 52, 3);
+            flow.Controls.Add(CreateFieldLabel("数据位"));
+            flow.Controls.Add(_dataBitsCombo);
+
+            _parityCombo = CreateCombo(new object[] { "None", "Odd", "Even" }, 80, 0);
+            flow.Controls.Add(CreateFieldLabel("校验"));
+            flow.Controls.Add(_parityCombo);
+
+            _stopBitsCombo = CreateCombo(new object[] { "1", "1.5", "2" }, 62, 0);
+            flow.Controls.Add(CreateFieldLabel("停止位"));
+            flow.Controls.Add(_stopBitsCombo);
+
+            Label note = new Label();
+            note.Text = "CDC Line Coding → USART1";
+            note.Font = Theme.MonoSmallFont;
+            note.ForeColor = Theme.TextMuted;
+            note.BackColor = Theme.Panel;
+            note.AutoSize = true;
+            note.UseMnemonic = false;
+            note.Margin = new Padding(16, 7, 0, 0);
+            flow.Controls.Add(note);
+
+            return card;
+        }
+
+        private CardPanel CreateReceiveCard()
+        {
+            CardPanel card = new CardPanel();
+            card.Dock = DockStyle.Fill;
+            card.Margin = new Padding(0, 0, 0, 12);
+            card.Padding = new Padding(14, 10, 14, 12);
+            card.BackColor = Theme.Background;
+
+            TableLayoutPanel body = new TableLayoutPanel();
+            body.Dock = DockStyle.Fill;
+            body.BackColor = Theme.Panel;
+            body.ColumnCount = 1;
+            body.RowCount = 2;
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 30F));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            card.Controls.Add(body);
+
+            Panel topBar = new Panel();
+            topBar.Dock = DockStyle.Fill;
+            topBar.BackColor = Theme.Panel;
+            topBar.Margin = new Padding(0);
+            body.Controls.Add(topBar, 0, 0);
+
+            Panel accent = new Panel();
+            accent.BackColor = Theme.Green;
+            accent.Size = new Size(3, 12);
+            accent.Location = new Point(0, 7);
+            topBar.Controls.Add(accent);
+
+            Label title = new Label();
+            title.Text = "接收区";
+            title.Font = Theme.BaseFontBold;
+            title.ForeColor = Theme.TextBright;
+            title.BackColor = Theme.Panel;
+            title.AutoSize = true;
+            title.UseMnemonic = false;
+            title.Location = new Point(9, 4);
+            topBar.Controls.Add(title);
+
+            _rxTxLabel = new Label();
+            _rxTxLabel.Text = "RX 0 B · TX 0 B";
+            _rxTxLabel.Font = Theme.MonoSmallFont;
+            _rxTxLabel.ForeColor = Theme.TextMuted;
+            _rxTxLabel.BackColor = Theme.Panel;
+            _rxTxLabel.AutoSize = true;
+            _rxTxLabel.UseMnemonic = false;
+            _rxTxLabel.Location = new Point(66, 6);
+            topBar.Controls.Add(_rxTxLabel);
+
+            FlowLayoutPanel tools = new FlowLayoutPanel();
+            tools.Dock = DockStyle.Right;
+            tools.AutoSize = true;
+            tools.BackColor = Theme.Panel;
+            tools.FlowDirection = FlowDirection.LeftToRight;
+            tools.WrapContents = false;
+            tools.Padding = new Padding(0, 1, 0, 0);
+            topBar.Controls.Add(tools);
+
+            _hexReceiveCheck = CreateCheckBox("HEX", false);
+            _timestampCheck = CreateCheckBox("时间戳", true);
+            _autoScrollCheck = CreateCheckBox("自动滚动", true);
+            tools.Controls.Add(_hexReceiveCheck);
+            tools.Controls.Add(_timestampCheck);
+            tools.Controls.Add(_autoScrollCheck);
+
+            FlatButton clearSmall = new FlatButton();
+            clearSmall.Text = "清空";
+            clearSmall.Size = new Size(52, 24);
+            clearSmall.Margin = new Padding(0, 0, 0, 0);
+            clearSmall.Click += delegate
+            {
+                _receiveBox.Clear();
+            };
+            tools.Controls.Add(clearSmall);
+
+            Panel consoleWrapper = new Panel();
+            consoleWrapper.Dock = DockStyle.Fill;
+            consoleWrapper.BackColor = Theme.Input;
+            consoleWrapper.Margin = new Padding(0, 2, 0, 0);
+            consoleWrapper.Padding = new Padding(8, 6, 8, 6);
+            body.Controls.Add(consoleWrapper, 0, 1);
+
+            _receiveBox = new RichTextBox();
+            _receiveBox.Dock = DockStyle.Fill;
+            _receiveBox.BackColor = Theme.Input;
+            _receiveBox.ForeColor = Theme.Text;
+            _receiveBox.Font = Theme.MonoFont;
+            _receiveBox.BorderStyle = BorderStyle.None;
+            _receiveBox.ReadOnly = true;
+            _receiveBox.DetectUrls = false;
+            _receiveBox.WordWrap = false;
+            _receiveBox.HideSelection = false;
+            _receiveBox.ScrollBars = RichTextBoxScrollBars.Vertical;
+            consoleWrapper.Controls.Add(_receiveBox);
+
+            return card;
+        }
+
+        private CardPanel CreateSendCard()
+        {
+            CardPanel card = new CardPanel();
+            card.Dock = DockStyle.Fill;
+            card.Margin = new Padding(0);
+            card.Padding = new Padding(14, 10, 14, 12);
+            card.BackColor = Theme.Background;
+
+            TableLayoutPanel body = new TableLayoutPanel();
+            body.Dock = DockStyle.Fill;
+            body.BackColor = Theme.Panel;
+            body.ColumnCount = 1;
+            body.RowCount = 3;
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+            card.Controls.Add(body);
+
+            Panel topBar = new Panel();
+            topBar.Dock = DockStyle.Fill;
+            topBar.BackColor = Theme.Panel;
+            topBar.Margin = new Padding(0);
+            body.Controls.Add(topBar, 0, 0);
+
+            Label title = new Label();
+            title.Text = "发送区";
+            title.Font = Theme.BaseFontBold;
+            title.ForeColor = Theme.TextBright;
+            title.BackColor = Theme.Panel;
+            title.AutoSize = true;
+            title.UseMnemonic = false;
+            title.Location = new Point(0, 2);
+            topBar.Controls.Add(title);
+
+            FlowLayoutPanel topTools = new FlowLayoutPanel();
+            topTools.Dock = DockStyle.Right;
+            topTools.AutoSize = true;
+            topTools.BackColor = Theme.Panel;
+            topTools.FlowDirection = FlowDirection.LeftToRight;
+            topTools.WrapContents = false;
+            topTools.Padding = new Padding(0, 0, 0, 0);
+            topBar.Controls.Add(topTools);
+
+            _hexSendCheck = CreateCheckBox("HEX 发送", false);
+            _newLineCheck = CreateCheckBox("发送新行 (CRLF)", true);
+            topTools.Controls.Add(_hexSendCheck);
+            topTools.Controls.Add(_newLineCheck);
+
+            Panel inputWrapper = new Panel();
+            inputWrapper.Dock = DockStyle.Fill;
+            inputWrapper.BackColor = Theme.Input;
+            inputWrapper.Margin = new Padding(0, 4, 0, 4);
+            inputWrapper.Padding = new Padding(8, 6, 8, 6);
+            body.Controls.Add(inputWrapper, 0, 1);
+
+            _sendBox = new TextBox();
+            _sendBox.Dock = DockStyle.Fill;
+            _sendBox.Multiline = true;
+            _sendBox.BorderStyle = BorderStyle.None;
+            _sendBox.BackColor = Theme.Input;
+            _sendBox.ForeColor = Theme.Text;
+            _sendBox.Font = Theme.MonoFont;
+            _sendBox.ScrollBars = ScrollBars.Vertical;
+            _sendBox.Text = "AT+GMR";
+            inputWrapper.Controls.Add(_sendBox);
+
+            FlowLayoutPanel bottomTools = new FlowLayoutPanel();
+            bottomTools.Dock = DockStyle.Right;
+            bottomTools.AutoSize = true;
+            bottomTools.BackColor = Theme.Panel;
+            bottomTools.FlowDirection = FlowDirection.LeftToRight;
+            bottomTools.WrapContents = false;
+            bottomTools.Padding = new Padding(0, 3, 0, 0);
+            body.Controls.Add(bottomTools, 0, 2);
+
+            FlatButton atButton = CreateQuickButton("AT");
+            atButton.Click += delegate { SendQuickCommand("AT"); };
+            bottomTools.Controls.Add(atButton);
+
+            FlatButton gmrButton = CreateQuickButton("AT+GMR");
+            gmrButton.Click += delegate { SendQuickCommand("AT+GMR"); };
+            bottomTools.Controls.Add(gmrButton);
+
+            FlatButton rstButton = CreateQuickButton("AT+RST");
+            rstButton.Click += delegate { SendQuickCommand("AT+RST"); };
+            bottomTools.Controls.Add(rstButton);
+
+            FlatButton sendButton = new FlatButton();
+            sendButton.Text = "发送";
+            sendButton.ButtonStyle = FlatButtonStyle.Primary;
+            sendButton.Size = new Size(84, 28);
+            sendButton.Margin = new Padding(6, 0, 0, 0);
+            sendButton.Click += delegate { SendCurrentInput(); };
+            bottomTools.Controls.Add(sendButton);
+
+            return card;
+        }
+
+        private Panel CreateRightColumn()
+        {
+            TableLayoutPanel column = new TableLayoutPanel();
+            column.Dock = DockStyle.Fill;
+            column.BackColor = Theme.Background;
+            column.Margin = new Padding(0);
+            column.ColumnCount = 1;
+            column.RowCount = 3;
+            column.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            column.RowStyles.Add(new RowStyle(SizeType.Absolute, 168F));
+            column.RowStyles.Add(new RowStyle(SizeType.Absolute, 198F));
+            column.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+
+            CardPanel statsCard = CreateKvCard("流量统计",
+                new string[] { "RX 接收", "TX 发送", "帧错误", "溢出 / 丢弃" },
+                new string[] { "0 B", "0 B", "0", "0 / 0" },
+                new Color[] { Theme.Green, Theme.Accent, Theme.Text, Theme.Text });
+            statsCard.Margin = new Padding(0, 0, 0, 12);
+            column.Controls.Add(statsCard, 0, 0);
+
+            CardPanel paramsCard = CreateKvCard("串口参数",
+                new string[] { "端口", "波特率", "格式", "状态" },
+                new string[] { "--", "--", "--", "已关闭" },
+                new Color[] { Theme.Text, Theme.Text, Theme.Text, Theme.TextDim });
+            paramsCard.Margin = new Padding(0, 0, 0, 12);
+            column.Controls.Add(paramsCard, 0, 1);
+
+            // CreateKvCard 把值标签按顺序挂在 Tag 上不方便，这里单独再存一次引用
+            Label[] statValues = CollectValueLabels(statsCard);
+            if (statValues.Length >= 2)
+            {
+                _statRxValue = statValues[0];
+                _statTxValue = statValues[1];
+            }
+            Label[] paramValues = CollectValueLabels(paramsCard);
+            if (paramValues.Length >= 4)
+            {
+                _paramPortValue = paramValues[0];
+                _paramBaudValue = paramValues[1];
+                _paramFormatValue = paramValues[2];
+                _paramStateValue = paramValues[3];
+            }
+
+            CardPanel noteCard = CreateNoteCard();
+            column.Controls.Add(noteCard, 0, 2);
+
+            return column;
+        }
+
+        private CardPanel CreateKvCard(string titleText, string[] keys, string[] values, Color[] valueColors)
+        {
+            CardPanel card = new CardPanel();
+            card.Dock = DockStyle.Fill;
+            card.BackColor = Theme.Background;
+            card.Padding = new Padding(14, 12, 14, 12);
+            card.Margin = new Padding(0);
+
+            Label title = new Label();
+            title.Text = titleText;
+            title.Font = Theme.BaseFontBold;
+            title.ForeColor = Theme.TextBright;
+            title.BackColor = Theme.Panel;
+            title.AutoSize = false;
+            title.Dock = DockStyle.Top;
+            title.Height = 24;
+            title.TextAlign = ContentAlignment.MiddleLeft;
+
+            TableLayoutPanel table = new TableLayoutPanel();
+            table.Dock = DockStyle.Fill;
+            table.BackColor = Theme.Panel;
+            table.ColumnCount = 2;
+            table.RowCount = keys.Length;
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52F));
+            table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48F));
+            for (int index = 0; index < keys.Length; index++)
+            {
+                table.RowStyles.Add(new RowStyle(SizeType.Percent, 100F / keys.Length));
+
+                Label keyLabel = new Label();
+                keyLabel.Text = keys[index];
+                keyLabel.Font = Theme.SmallFont;
+                keyLabel.ForeColor = Theme.TextMuted;
+                keyLabel.BackColor = Theme.Panel;
+                keyLabel.Dock = DockStyle.Fill;
+                keyLabel.TextAlign = ContentAlignment.MiddleLeft;
+                keyLabel.UseMnemonic = false;
+                table.Controls.Add(keyLabel, 0, index);
+
+                Label valueLabel = new Label();
+                valueLabel.Text = values[index];
+                valueLabel.Font = Theme.MonoSmallFont;
+                valueLabel.ForeColor = valueColors[index];
+                valueLabel.BackColor = Theme.Panel;
+                valueLabel.Dock = DockStyle.Fill;
+                valueLabel.TextAlign = ContentAlignment.MiddleRight;
+                valueLabel.UseMnemonic = false;
+                valueLabel.Tag = "value";
+                table.Controls.Add(valueLabel, 1, index);
+            }
+
+            card.Controls.Add(table);
+            card.Controls.Add(title);
+            return card;
+        }
+
+        private static Label[] CollectValueLabels(CardPanel card)
+        {
+            System.Collections.Generic.List<Label> labels =
+                new System.Collections.Generic.List<Label>();
+            foreach (Control control in card.Controls)
+            {
+                CollectValueLabelsRecursive(control, labels);
+            }
+            return labels.ToArray();
+        }
+
+        private static void CollectValueLabelsRecursive(Control parent,
+            System.Collections.Generic.List<Label> labels)
+        {
+            foreach (Control control in parent.Controls)
+            {
+                Label label = control as Label;
+                if (label != null && label.Tag is string && (string)label.Tag == "value")
+                {
+                    labels.Add(label);
+                }
+                else
+                {
+                    CollectValueLabelsRecursive(control, labels);
+                }
+            }
+        }
+
+        private CardPanel CreateNoteCard()
+        {
+            CardPanel card = new CardPanel();
+            card.Dock = DockStyle.Fill;
+            card.BackColor = Theme.Background;
+            card.Padding = new Padding(14, 12, 14, 12);
+            card.Margin = new Padding(0);
+
+            Label title = new Label();
+            title.Text = "说明";
+            title.Font = Theme.BaseFontBold;
+            title.ForeColor = Theme.TextBright;
+            title.BackColor = Theme.Panel;
+            title.AutoSize = false;
+            title.Dock = DockStyle.Top;
+            title.Height = 24;
+            title.TextAlign = ContentAlignment.MiddleLeft;
+
+            Label body = new Label();
+            body.Text = "当前固件通过 USB CDC 虚拟串口与 USART1 透传，波特率等参数由 CDC Line Coding 下发。打开设备后可直接与 PA9 / PA10 上的串口设备通信。";
+            body.Font = Theme.SmallFont;
+            body.ForeColor = Theme.TextMuted;
+            body.BackColor = Theme.Panel;
+            body.AutoSize = false;
+            body.Dock = DockStyle.Fill;
+            body.UseMnemonic = false;
+
+            card.Controls.Add(body);
+            card.Controls.Add(title);
+            return card;
+        }
+
+        private static Label CreateFieldLabel(string text)
+        {
+            Label label = new Label();
+            label.Text = text;
+            label.Font = Theme.SmallFont;
+            label.ForeColor = Theme.TextMuted;
+            label.BackColor = Theme.Panel;
+            label.AutoSize = true;
+            label.UseMnemonic = false;
+            label.Margin = new Padding(0, 6, 4, 0);
+            return label;
+        }
+
+        private static ComboBox CreateCombo(object[] items, int width, int selectedIndex)
+        {
+            ComboBox combo = new ComboBox();
+            combo.DropDownStyle = ComboBoxStyle.DropDownList;
+            combo.FlatStyle = FlatStyle.Flat;
+            combo.BackColor = Theme.Input;
+            combo.ForeColor = Theme.Text;
+            combo.Font = Theme.BaseFont;
+            combo.Width = width;
+            combo.Margin = new Padding(0, 0, 12, 0);
+            combo.Items.AddRange(items);
+            if (selectedIndex >= 0 && selectedIndex < items.Length)
+            {
+                combo.SelectedIndex = selectedIndex;
+            }
+            return combo;
+        }
+
+        private static DarkCheckBox CreateCheckBox(string text, bool isChecked)
+        {
+            DarkCheckBox checkBox = new DarkCheckBox();
+            checkBox.Text = text;
+            checkBox.Checked = isChecked;
+            checkBox.ForeColor = Theme.TextDim;
+            checkBox.Font = Theme.SmallFont;
+            checkBox.Margin = new Padding(0, 4, 10, 0);
+            return checkBox;
+        }
+
+        private static FlatButton CreateQuickButton(string text)
+        {
+            FlatButton button = new FlatButton();
+            button.Text = text;
+            button.ButtonStyle = FlatButtonStyle.Ghost;
+            button.Font = Theme.MonoSmallFont;
+            button.Size = new Size(64, 28);
+            button.Margin = new Padding(6, 0, 0, 0);
+            return button;
+        }
+
+        private void SendQuickCommand(string command)
+        {
+            _hexSendCheck.Checked = false;
+            _sendBox.Text = command;
+            SendCurrentInput();
+        }
+
+        private void SendCurrentInput()
+        {
+            if (!_uart.IsOpen)
+            {
+                AppendSystemLine("串口未打开，请先在顶部工具栏连接设备", Theme.Yellow);
+                return;
+            }
+
+            byte[] data = BuildSendBytes();
+            if (data == null || data.Length == 0)
+            {
+                return;
+            }
+
+            if (_uart.Send(data))
+            {
+                _txBytes += data.Length;
+                UpdateCounters();
+                string body = _hexSendCheck.Checked
+                    ? FormatHex(data)
+                    : EscapeText(Encoding.UTF8.GetString(data));
+                AppendLine("TX", Theme.Accent, body, Theme.Text);
+            }
+        }
+
+        private byte[] BuildSendBytes()
+        {
+            if (_hexSendCheck.Checked)
+            {
+                string raw = _sendBox.Text ?? string.Empty;
+                string[] tokens = raw.Split(new char[] { ' ', '\t', '\r', '\n', ',' },
+                    StringSplitOptions.RemoveEmptyEntries);
+                byte[] result = new byte[tokens.Length];
+                for (int index = 0; index < tokens.Length; index++)
+                {
+                    string token = tokens[index];
+                    if (token.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                    {
+                        token = token.Substring(2);
+                    }
+                    byte value;
+                    if (token.Length == 0 || token.Length > 2
+                        || !byte.TryParse(token, NumberStyles.HexNumber,
+                            CultureInfo.InvariantCulture, out value))
+                    {
+                        AppendSystemLine("HEX 格式错误: " + tokens[index], Theme.Yellow);
+                        return null;
+                    }
+                    result[index] = value;
+                }
+                return result;
+            }
+
+            string text = _sendBox.Text ?? string.Empty;
+            if (_newLineCheck.Checked)
+            {
+                text += "\r\n";
+            }
+            if (text.Length == 0)
+            {
+                return null;
+            }
+            return Encoding.UTF8.GetBytes(text);
+        }
+
+        private void OnDataReceived(byte[] data)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<byte[]>(OnDataReceived), data);
+                return;
+            }
+
+            _rxBytes += data.Length;
+            UpdateCounters();
+
+            string body = _hexReceiveCheck.Checked ? FormatHex(data) : FormatAscii(data);
+            AppendLine("RX", Theme.Green, body, Theme.Text);
+        }
+
+        private void OnServiceStatusChanged(string status)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<string>(OnServiceStatusChanged), status);
+                return;
+            }
+
+            UpdateConnectionUi(_uart.IsOpen);
+            AppendSystemLine(status, _uart.IsOpen ? Theme.Green : Theme.TextDim);
+        }
+
+        private void OnServiceErrorOccurred(string message)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<string>(OnServiceErrorOccurred), message);
+                return;
+            }
+
+            UpdateConnectionUi(false);
+            AppendSystemLine(message, Theme.Red);
+        }
+
+        private void UpdateConnectionUi(bool connected)
+        {
+            if (connected)
+            {
+                _pageStatusPill.SetPill("串口已打开", Theme.Green, Theme.Green,
+                    UiUtils.Blend(Theme.Panel, Theme.Green, 0.12F),
+                    UiUtils.Blend(Theme.Panel, Theme.Green, 0.40F));
+            }
+            else
+            {
+                _pageStatusPill.SetPill("串口已关闭", Theme.TextDim, Theme.TextMuted,
+                    Theme.PanelAlt, Theme.Border);
+            }
+            LayoutHeaderButtons();
+
+            if (_paramPortValue != null)
+            {
+                _paramPortValue.Text = connected ? _uart.PortName : "--";
+                _paramBaudValue.Text = connected ? _baudCombo.Text : "--";
+                _paramFormatValue.Text = BuildFormatText();
+                _paramStateValue.Text = connected ? "已打开" : "已关闭";
+                _paramStateValue.ForeColor = connected ? Theme.Green : Theme.TextDim;
+            }
+        }
+
+        private string BuildFormatText()
+        {
+            char parityChar = 'N';
+            if (_parityCombo.Text == "Odd")
+            {
+                parityChar = 'O';
+            }
+            else if (_parityCombo.Text == "Even")
+            {
+                parityChar = 'E';
+            }
+            return string.Format("{0}{1}{2}", _dataBitsCombo.Text, parityChar, _stopBitsCombo.Text);
+        }
+
+        private void UpdateCounters()
+        {
+            string summary = string.Format("RX {0:N0} B · TX {1:N0} B", _rxBytes, _txBytes);
+            if (_rxTxLabel != null)
+            {
+                _rxTxLabel.Text = summary;
+            }
+            if (_statRxValue != null)
+            {
+                _statRxValue.Text = string.Format("{0:N0} B", _rxBytes);
+            }
+            if (_statTxValue != null)
+            {
+                _statTxValue.Text = string.Format("{0:N0} B", _txBytes);
+            }
+            if (CountersChanged != null)
+            {
+                CountersChanged(_rxBytes, _txBytes);
+            }
+        }
+
+        private void AppendSystemLine(string message, Color color)
+        {
+            AppendLine("SYS", color, message, Theme.TextMuted);
+        }
+
+        private void AppendLine(string tag, Color tagColor, string body, Color bodyColor)
+        {
+            if (_receiveBox == null || _receiveBox.IsDisposed)
+            {
+                return;
+            }
+
+            if (_receiveBox.Lines.Length > MaxReceiveLines)
+            {
+                _receiveBox.Clear();
+            }
+
+            _receiveBox.SelectionStart = _receiveBox.TextLength;
+            _receiveBox.SelectionLength = 0;
+
+            if (_timestampCheck.Checked)
+            {
+                _receiveBox.SelectionColor = Theme.TextMuted;
+                _receiveBox.AppendText("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] ");
+            }
+
+            _receiveBox.SelectionColor = tagColor;
+            _receiveBox.AppendText(tag + " ");
+            _receiveBox.SelectionColor = bodyColor;
+            _receiveBox.AppendText(body + Environment.NewLine);
+
+            if (_autoScrollCheck.Checked)
+            {
+                _receiveBox.SelectionStart = _receiveBox.TextLength;
+                _receiveBox.ScrollToCaret();
+            }
+        }
+
+        private static string FormatHex(byte[] data)
+        {
+            StringBuilder builder = new StringBuilder(data.Length * 3);
+            for (int index = 0; index < data.Length; index++)
+            {
+                if (index > 0)
+                {
+                    builder.Append(' ');
+                }
+                builder.Append(data[index].ToString("X2"));
+            }
+            return builder.ToString();
+        }
+
+        private static string FormatAscii(byte[] data)
+        {
+            StringBuilder builder = new StringBuilder(data.Length);
+            for (int index = 0; index < data.Length; index++)
+            {
+                byte value = data[index];
+                if (value >= 0x20 && value <= 0x7E)
+                {
+                    builder.Append((char)value);
+                }
+                else
+                {
+                    builder.Append('.');
+                }
+            }
+            return builder.ToString();
+        }
+
+        private static string EscapeText(string text)
+        {
+            return text.Replace("\r", "\\r").Replace("\n", "\\n");
+        }
+    }
+}

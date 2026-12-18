@@ -13,16 +13,12 @@
 *.cache
 
 # ---------- 构建输出 ----------
-bin/
+# Tim 要求：bin/ 下的编译产物也要提交（方便直接下载 exe），所以不忽略 bin 和 exe/pdb
 obj/
-[Dd]ebug/
-[Rr]elease/
 x64/
 x86/
 bld/
 AppPackages/
-*.exe
-*.pdb
 *.ilk
 *.exp
 *.tlog
