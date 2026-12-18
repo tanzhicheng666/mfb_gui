@@ -214,13 +214,6 @@ namespace Mfb.Gui.Forms
             toolbar.Dock = DockStyle.Fill;
             toolbar.BackColor = Theme.Toolbar;
             toolbar.Margin = new Padding(0);
-            toolbar.Paint += delegate(object sender, PaintEventArgs e)
-            {
-                using (Pen pen = new Pen(Theme.Border))
-                {
-                    e.Graphics.DrawLine(pen, 0, toolbar.Height - 1, toolbar.Width, toolbar.Height - 1);
-                }
-            };
 
             FlowLayoutPanel left = new FlowLayoutPanel();
             left.Dock = DockStyle.Left;
@@ -271,28 +264,6 @@ namespace Mfb.Gui.Forms
                 OnConnectClicked();
             };
             left.Controls.Add(_connectButton);
-
-            FlowLayoutPanel right = new FlowLayoutPanel();
-            right.Dock = DockStyle.Right;
-            right.AutoSize = true;
-            right.FlowDirection = FlowDirection.LeftToRight;
-            right.WrapContents = false;
-            right.BackColor = Theme.Toolbar;
-            right.Padding = new Padding(0, 14, 14, 0);
-            toolbar.Controls.Add(right);
-
-            StatusPill usbPill = new StatusPill();
-            usbPill.ShowDot = false;
-            usbPill.SetPill("USB FS · 12 Mbps", Theme.TextDim, Theme.TextMuted,
-                Theme.PanelAlt, Theme.Border);
-            usbPill.Margin = new Padding(0, 0, 7, 0);
-            right.Controls.Add(usbPill);
-
-            StatusPill versionPill = new StatusPill();
-            versionPill.ShowDot = false;
-            versionPill.SetPill("FW 待读取", Theme.TextDim, Theme.TextMuted,
-                Theme.PanelAlt, Theme.Border);
-            right.Controls.Add(versionPill);
 
             return toolbar;
         }

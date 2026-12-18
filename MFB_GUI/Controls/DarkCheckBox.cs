@@ -17,6 +17,11 @@ namespace Mfb.Gui.Controls
         private bool _checked;
 
         /// <summary>
+        /// 选中状态变化时触发。
+        /// </summary>
+        public event EventHandler CheckedChanged;
+
+        /// <summary>
         /// 是否选中。
         /// </summary>
         public bool Checked
@@ -28,6 +33,10 @@ namespace Mfb.Gui.Controls
                 {
                     _checked = value;
                     Invalidate();
+                    if (CheckedChanged != null)
+                    {
+                        CheckedChanged(this, EventArgs.Empty);
+                    }
                 }
             }
         }

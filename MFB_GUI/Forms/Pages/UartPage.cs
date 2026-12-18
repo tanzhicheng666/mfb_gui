@@ -23,6 +23,7 @@ namespace Mfb.Gui.Pages
 
         private readonly UartService _uart;
         private readonly Timer _rxFlushTimer;
+        private readonly Timer _autoSendTimer;
 
         private Panel _headerPanel;
         private StatusPill _pageStatusPill;
@@ -38,6 +39,9 @@ namespace Mfb.Gui.Pages
         private DarkCheckBox _autoScrollCheck;
         private DarkCheckBox _hexSendCheck;
         private DarkCheckBox _newLineCheck;
+        private DarkCheckBox _autoSendCheck;
+        private TextBox _autoSendIntervalBox;
+        private bool _suppressAutoSendEvent;
         private Label _rxTxLabel;
         private Label _statRxValue;
         private Label _statTxValue;
@@ -79,6 +83,10 @@ namespace Mfb.Gui.Pages
             _rxFlushTimer = new Timer();
             _rxFlushTimer.Interval = RxIdleBreakMs;
             _rxFlushTimer.Tick += OnRxFlushTimerTick;
+
+            _autoSendTimer = new Timer();
+            _autoSendTimer.Interval = 1000;
+            _autoSendTimer.Tick += OnAutoSendTimerTick;
 
             BuildLayout();
 
@@ -220,6 +228,8 @@ namespace Mfb.Gui.Pages
             {
                 _rxFlushTimer.Stop();
                 _rxFlushTimer.Dispose();
+                _autoSendTimer.Stop();
+                _autoSendTimer.Dispose();
                 _uart.DataReceived -= OnDataReceived;
                 _uart.StatusChanged -= OnServiceStatusChanged;
                 _uart.ErrorOccurred -= OnServiceErrorOccurred;
@@ -520,7 +530,7 @@ namespace Mfb.Gui.Pages
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
             card.Controls.Add(body);
 
             Panel topBar = new Panel();
@@ -568,37 +578,64 @@ namespace Mfb.Gui.Pages
             _sendBox.ForeColor = Theme.Text;
             _sendBox.Font = Theme.MonoFont;
             _sendBox.ScrollBars = ScrollBars.Vertical;
-            _sendBox.Text = "AT+GMR";
             inputWrapper.Controls.Add(_sendBox);
 
-            FlowLayoutPanel bottomTools = new FlowLayoutPanel();
-            bottomTools.Dock = DockStyle.Right;
-            bottomTools.AutoSize = true;
-            bottomTools.BackColor = Theme.Panel;
-            bottomTools.FlowDirection = FlowDirection.LeftToRight;
-            bottomTools.WrapContents = false;
-            bottomTools.Padding = new Padding(0, 3, 0, 0);
-            body.Controls.Add(bottomTools, 0, 2);
+            Panel bottomBar = new Panel();
+            bottomBar.Dock = DockStyle.Fill;
+            bottomBar.BackColor = Theme.Panel;
+            bottomBar.Margin = new Padding(0);
+            body.Controls.Add(bottomBar, 0, 2);
 
-            FlatButton atButton = CreateQuickButton("AT");
-            atButton.Click += delegate { SendQuickCommand("AT"); };
-            bottomTools.Controls.Add(atButton);
+            FlowLayoutPanel leftTools = new FlowLayoutPanel();
+            leftTools.Dock = DockStyle.Left;
+            leftTools.AutoSize = true;
+            leftTools.BackColor = Theme.Panel;
+            leftTools.FlowDirection = FlowDirection.LeftToRight;
+            leftTools.WrapContents = false;
+            leftTools.Padding = new Padding(0, 5, 0, 0);
+            bottomBar.Controls.Add(leftTools);
 
-            FlatButton gmrButton = CreateQuickButton("AT+GMR");
-            gmrButton.Click += delegate { SendQuickCommand("AT+GMR"); };
-            bottomTools.Controls.Add(gmrButton);
+            _autoSendCheck = CreateCheckBox("定时发送", false);
+            _autoSendCheck.CheckedChanged += OnAutoSendCheckChanged;
+            leftTools.Controls.Add(_autoSendCheck);
 
-            FlatButton rstButton = CreateQuickButton("AT+RST");
-            rstButton.Click += delegate { SendQuickCommand("AT+RST"); };
-            bottomTools.Controls.Add(rstButton);
+            _autoSendIntervalBox = new TextBox();
+            _autoSendIntervalBox.Text = "1000";
+            _autoSendIntervalBox.Width = 64;
+            _autoSendIntervalBox.Font = Theme.MonoSmallFont;
+            _autoSendIntervalBox.BackColor = Theme.Input;
+            _autoSendIntervalBox.ForeColor = Theme.Text;
+            _autoSendIntervalBox.BorderStyle = BorderStyle.FixedSingle;
+            _autoSendIntervalBox.Margin = new Padding(0, 3, 4, 0);
+            _autoSendIntervalBox.TextChanged += OnAutoSendIntervalChanged;
+            leftTools.Controls.Add(_autoSendIntervalBox);
+
+            Label intervalUnit = new Label();
+            intervalUnit.Text = "ms";
+            intervalUnit.Font = Theme.SmallFont;
+            intervalUnit.ForeColor = Theme.TextMuted;
+            intervalUnit.BackColor = Theme.Panel;
+            intervalUnit.AutoSize = true;
+            intervalUnit.UseMnemonic = false;
+            intervalUnit.Margin = new Padding(0, 7, 0, 0);
+            leftTools.Controls.Add(intervalUnit);
+
+            FlowLayoutPanel rightTools = new FlowLayoutPanel();
+            rightTools.Dock = DockStyle.Right;
+            rightTools.AutoSize = true;
+            rightTools.BackColor = Theme.Panel;
+            rightTools.FlowDirection = FlowDirection.LeftToRight;
+            rightTools.WrapContents = false;
+            rightTools.Padding = new Padding(0, 4, 4, 0);
+            bottomBar.Controls.Add(rightTools);
 
             FlatButton sendButton = new FlatButton();
             sendButton.Text = "发送";
             sendButton.ButtonStyle = FlatButtonStyle.Primary;
-            sendButton.Size = new Size(84, 28);
-            sendButton.Margin = new Padding(6, 0, 0, 0);
-            sendButton.Click += delegate { SendCurrentInput(); };
-            bottomTools.Controls.Add(sendButton);
+            sendButton.Size = new Size(92, 28);
+            sendButton.Margin = new Padding(0, 0, 0, 0);
+            sendButton.Click += delegate { SendCurrentInput(false); };
+            rightTools.Controls.Add(sendButton);
 
             return card;
         }
@@ -847,33 +884,18 @@ namespace Mfb.Gui.Pages
             return checkBox;
         }
 
-        private static FlatButton CreateQuickButton(string text)
-        {
-            FlatButton button = new FlatButton();
-            button.Text = text;
-            button.ButtonStyle = FlatButtonStyle.Ghost;
-            button.Font = Theme.MonoSmallFont;
-            button.Size = new Size(64, 28);
-            button.Margin = new Padding(6, 0, 0, 0);
-            return button;
-        }
-
-        private void SendQuickCommand(string command)
-        {
-            _hexSendCheck.Checked = false;
-            _sendBox.Text = command;
-            SendCurrentInput();
-        }
-
-        private void SendCurrentInput()
+        private void SendCurrentInput(bool quiet)
         {
             if (!_uart.IsOpen)
             {
-                AppendSystemLine("串口未打开，请先在顶部工具栏连接设备", Theme.Yellow);
+                if (!quiet)
+                {
+                    AppendSystemLine("串口未打开，请先在顶部工具栏连接设备", Theme.Yellow);
+                }
                 return;
             }
 
-            byte[] data = BuildSendBytes();
+            byte[] data = BuildSendBytes(quiet);
             if (data == null || data.Length == 0)
             {
                 return;
@@ -890,7 +912,7 @@ namespace Mfb.Gui.Pages
             }
         }
 
-        private byte[] BuildSendBytes()
+        private byte[] BuildSendBytes(bool quiet)
         {
             if (_hexSendCheck.Checked)
             {
@@ -910,7 +932,10 @@ namespace Mfb.Gui.Pages
                         || !byte.TryParse(token, NumberStyles.HexNumber,
                             CultureInfo.InvariantCulture, out value))
                     {
-                        AppendSystemLine("HEX 格式错误: " + tokens[index], Theme.Yellow);
+                        if (!quiet)
+                        {
+                            AppendSystemLine("HEX 格式错误: " + tokens[index], Theme.Yellow);
+                        }
                         return null;
                     }
                     result[index] = value;
@@ -928,6 +953,75 @@ namespace Mfb.Gui.Pages
                 return null;
             }
             return Encoding.UTF8.GetBytes(text);
+        }
+
+        private void OnAutoSendCheckChanged(object sender, EventArgs e)
+        {
+            if (_suppressAutoSendEvent)
+            {
+                return;
+            }
+            if (!_autoSendCheck.Checked)
+            {
+                _autoSendTimer.Stop();
+                AppendSystemLine("已停止定时发送", Theme.TextDim);
+                return;
+            }
+
+            if (!_uart.IsOpen)
+            {
+                SetAutoSendCheckedSilently(false);
+                AppendSystemLine("请先连接串口再开启定时发送", Theme.Yellow);
+                return;
+            }
+
+            int interval;
+            if (!int.TryParse(_autoSendIntervalBox.Text, out interval) || interval <= 0)
+            {
+                SetAutoSendCheckedSilently(false);
+                AppendSystemLine("定时发送间隔无效（单位 ms）", Theme.Yellow);
+                return;
+            }
+            if (interval < 10)
+            {
+                interval = 10;
+                _autoSendIntervalBox.Text = interval.ToString();
+            }
+
+            _autoSendTimer.Interval = interval;
+            _autoSendTimer.Start();
+            AppendSystemLine(string.Format("已开启定时发送，间隔 {0} ms", interval), Theme.TextDim);
+        }
+
+        private void OnAutoSendIntervalChanged(object sender, EventArgs e)
+        {
+            if (!_autoSendTimer.Enabled)
+            {
+                return;
+            }
+            int interval;
+            if (int.TryParse(_autoSendIntervalBox.Text, out interval) && interval >= 10)
+            {
+                _autoSendTimer.Interval = interval;
+            }
+        }
+
+        private void OnAutoSendTimerTick(object sender, EventArgs e)
+        {
+            if (!_uart.IsOpen)
+            {
+                _autoSendTimer.Stop();
+                SetAutoSendCheckedSilently(false);
+                return;
+            }
+            SendCurrentInput(true);
+        }
+
+        private void SetAutoSendCheckedSilently(bool checkedValue)
+        {
+            _suppressAutoSendEvent = true;
+            _autoSendCheck.Checked = checkedValue;
+            _suppressAutoSendEvent = false;
         }
 
         private void OnDataReceived(byte[] data)
@@ -987,6 +1081,12 @@ namespace Mfb.Gui.Pages
 
         private void UpdateConnectionUi(bool connected)
         {
+            if (!connected && _autoSendTimer != null && _autoSendTimer.Enabled)
+            {
+                _autoSendTimer.Stop();
+                SetAutoSendCheckedSilently(false);
+                AppendSystemLine("串口已断开，定时发送已停止", Theme.Yellow);
+            }
             if (connected)
             {
                 _pageStatusPill.SetPill("串口已打开", Theme.Green, Theme.Green,

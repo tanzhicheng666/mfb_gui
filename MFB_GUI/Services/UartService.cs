@@ -51,16 +51,6 @@ namespace Mfb.Gui.Services
         public event Action<string> ErrorOccurred;
 
         /// <summary>
-        /// 枚举当前可用串口名称。
-        /// </summary>
-        public string[] GetPortNames()
-        {
-            string[] names = SerialPort.GetPortNames();
-            Array.Sort(names, ComparePortName);
-            return names;
-        }
-
-        /// <summary>
         /// 枚举串口并附带设备信息：优先返回本项目多功能板，其余按 COM 编号排序。
         /// WMI 不可用时自动退回 SerialPort.GetPortNames()。
         /// </summary>
@@ -90,24 +80,9 @@ namespace Mfb.Gui.Services
                 /* WMI 不可用时忽略，后面用基础枚举补全 */
             }
 
-            string[] simpleNames = SerialPort.GetPortNames();
-            foreach (string portName in simpleNames)
-            {
-                bool exists = false;
-                foreach (PortInfo info in ports)
-                {
-                    if (string.Equals(info.PortName, portName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        exists = true;
-                        break;
-                    }
-                }
-                if (!exists)
-                {
-                    ports.Add(new PortInfo(portName, string.Empty, string.Empty));
-                }
-            }
-
+            /* 不再合并 SerialPort.GetPortNames()：它读取注册表
+               HKLM\HARDWARE\DEVICEMAP\SERIALCOMM，设备拔掉后条目可能残留，
+               会导致刷新后仍显示已不存在的 COM 口。WMI 只返回当前在场的设备。 */
             ports.Sort(ComparePortInfo);
             return ports.ToArray();
         }
