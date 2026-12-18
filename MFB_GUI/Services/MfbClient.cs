@@ -43,6 +43,28 @@ namespace Mfb.Gui.Services
     }
 
     /// <summary>
+    /// SPI 状态（SPI_GET_STATE 应答）。
+    /// </summary>
+    public class SpiState
+    {
+        public byte Role { get; set; }
+        public byte Mode { get; set; }
+        public byte PrescCode { get; set; }
+        public byte FirstBit { get; set; }
+        public byte Armed { get; set; }
+        public byte LastError { get; set; }
+    }
+
+    /// <summary>
+    /// SPI 从机异步事件（一帧完成 / 错误）。
+    /// </summary>
+    public class SpiEvent
+    {
+        public byte EventType { get; set; }
+        public byte[] Data { get; set; }
+    }
+
+    /// <summary>
     /// MFB 协议客户端：在 UartService 字节流之上收发命令帧，零 UI 依赖。
     /// DataReceived / 事件在后台线程触发，订阅者需自行封送 UI 线程。
     /// </summary>
@@ -113,6 +135,11 @@ namespace Mfb.Gui.Services
         /// I2C 从机事件。
         /// </summary>
         public event Action<I2cEvent> I2cEventReceived;
+
+        /// <summary>
+        /// SPI 从机事件。
+        /// </summary>
+        public event Action<SpiEvent> SpiEventReceived;
 
         public MfbClient(UartService uart)
         {
@@ -390,6 +417,115 @@ namespace Mfb.Gui.Services
             return GetStatus(resp);
         }
 
+        /// <summary>
+        /// 读取 SPI 状态。
+        /// </summary>
+        public byte SpiGetState(out SpiState state)
+        {
+            state = null;
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiGetState, new byte[0], 300);
+            byte status = GetStatus(resp);
+            if (status != MfbProtocol.StatusOk || resp.Length < 7)
+            {
+                return status == MfbProtocol.StatusOk ? MfbProtocol.StatusCommError : status;
+            }
+            state = new SpiState();
+            state.Role = resp[1];
+            state.Mode = resp[2];
+            state.PrescCode = resp[3];
+            state.FirstBit = resp[4];
+            state.Armed = resp[5];
+            state.LastError = resp[6];
+            return status;
+        }
+
+        /// <summary>
+        /// 切换 SPI 主 / 从角色。
+        /// </summary>
+        public byte SpiSetRole(byte role)
+        {
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiSetRole, new byte[] { role }, 400);
+            return GetStatus(resp);
+        }
+
+        /// <summary>
+        /// 设置 SPI 模式（0-3）、预分频编码（0-7）和位序（0=MSB, 1=LSB）。
+        /// </summary>
+        public byte SpiSetConfig(byte mode, byte prescCode, byte firstBit)
+        {
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiSetConfig,
+                new byte[] { mode, prescCode, firstBit }, 400);
+            return GetStatus(resp);
+        }
+
+        /// <summary>
+        /// 主机全双工传输：发送 tx（1~64 字节），返回同时收到的 rx（等长）。
+        /// </summary>
+        public byte SpiMasterXfer(byte[] tx, out byte[] rx)
+        {
+            rx = null;
+            if (tx == null || tx.Length == 0 || tx.Length > 64)
+            {
+                return MfbProtocol.StatusInvalidParam;
+            }
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiMasterXfer, tx, 600);
+            byte status = GetStatus(resp);
+            if (status != MfbProtocol.StatusOk || resp.Length < 1 + tx.Length)
+            {
+                return status == MfbProtocol.StatusOk ? MfbProtocol.StatusCommError : status;
+            }
+            rx = new byte[tx.Length];
+            Array.Copy(resp, 1, rx, 0, tx.Length);
+            return status;
+        }
+
+        /// <summary>
+        /// 设置 SPI 从机应答数据（TX 缓冲，1~64 字节）。
+        /// </summary>
+        public byte SpiSlaveSetTx(byte[] data)
+        {
+            if (data == null || data.Length == 0 || data.Length > 64)
+            {
+                return MfbProtocol.StatusInvalidParam;
+            }
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiSlaveSetTx, data, 400);
+            return GetStatus(resp);
+        }
+
+        /// <summary>
+        /// 清空 SPI 从机最近一次接收缓存。
+        /// </summary>
+        public byte SpiSlaveClearRx()
+        {
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiSlaveClearRx, new byte[0], 300);
+            return GetStatus(resp);
+        }
+
+        /// <summary>
+        /// 主动读取 SPI 从机最近一次接收到的数据。
+        /// </summary>
+        public byte SpiGetRx(out byte[] data)
+        {
+            data = null;
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiGetRx, new byte[0], 300);
+            byte status = GetStatus(resp);
+            if (status != MfbProtocol.StatusOk || resp.Length < 2)
+            {
+                return status == MfbProtocol.StatusOk ? MfbProtocol.StatusCommError : status;
+            }
+            int length = resp[1];
+            if (resp.Length < 2 + length)
+            {
+                return MfbProtocol.StatusCommError;
+            }
+            data = new byte[length];
+            if (length > 0)
+            {
+                Array.Copy(resp, 2, data, 0, length);
+            }
+            return status;
+        }
+
         private byte[] SendCommand(byte cmd, byte[] payload, int timeoutMs)
         {
             byte[] resp;
@@ -541,6 +677,19 @@ namespace Mfb.Gui.Services
                     }
                     continue;
                 }
+                if (frame.Cmd == MfbProtocol.CmdSpiEvent)
+                {
+                    SpiEvent spiEvent = ParseSpiEvent(frame.Payload);
+                    if (spiEvent != null)
+                    {
+                        Action<SpiEvent> spiHandler = SpiEventReceived;
+                        if (spiHandler != null)
+                        {
+                            spiHandler(spiEvent);
+                        }
+                    }
+                    continue;
+                }
 
                 bool matched = false;
                 lock (_sync)
@@ -656,6 +805,27 @@ namespace Mfb.Gui.Services
                 Array.Copy(payload, 3, i2cEvent.Data, 0, length);
             }
             return i2cEvent;
+        }
+
+        private static SpiEvent ParseSpiEvent(byte[] payload)
+        {
+            if (payload == null || payload.Length < 2)
+            {
+                return null;
+            }
+            int length = payload[1];
+            if (length > payload.Length - 2)
+            {
+                length = payload.Length - 2;
+            }
+            SpiEvent spiEvent = new SpiEvent();
+            spiEvent.EventType = payload[0];
+            spiEvent.Data = new byte[length];
+            if (length > 0)
+            {
+                Array.Copy(payload, 2, spiEvent.Data, 0, length);
+            }
+            return spiEvent;
         }
 
         private void RaiseInfoChanged(MfbInfo info)

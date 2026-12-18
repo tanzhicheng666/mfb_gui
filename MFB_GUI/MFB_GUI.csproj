@@ -78,6 +78,9 @@
     <Compile Include="Forms\Pages\I2cPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
+    <Compile Include="Forms\Pages\SpiPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="Forms\Pages\PlaceholderPage.cs">
       <SubType>UserControl</SubType>
     </Compile>

@@ -31,6 +31,14 @@ namespace Mfb.Gui.Services
         public const byte CmdI2cGetRx = 0x33;
         public const byte CmdUartTx = 0x40;
         public const byte CmdUartRx = 0x41;
+        public const byte CmdSpiGetState = 0x50;
+        public const byte CmdSpiSetRole = 0x51;
+        public const byte CmdSpiSetConfig = 0x52;
+        public const byte CmdSpiMasterXfer = 0x60;
+        public const byte CmdSpiSlaveSetTx = 0x70;
+        public const byte CmdSpiSlaveClearRx = 0x71;
+        public const byte CmdSpiEvent = 0x72;
+        public const byte CmdSpiGetRx = 0x73;
 
         // ---- 模式 ----
         public const byte ModeUart = 0;
@@ -51,6 +59,64 @@ namespace Mfb.Gui.Services
         public const byte I2cEventError = 3;
         public const byte I2cEventAddrWrite = 4;
         public const byte I2cEventAddrRead = 5;
+
+        // ---- SPI 角色 ----
+        public const byte SpiRoleMaster = 0;
+        public const byte SpiRoleSlave = 1;
+
+        // ---- SPI 事件 ----
+        public const byte SpiEventRxDone = 1;
+        public const byte SpiEventTxDone = 2;
+        public const byte SpiEventError = 3;
+
+        // ---- SPI 位序 ----
+        public const byte SpiFirstBitMsb = 0;
+        public const byte SpiFirstBitLsb = 1;
+
+        // ---- SPI 预分频档位（APB1 36 MHz）----
+        public static readonly string[] SpiPrescalerNames =
+        {
+            "18 MHz (/2)",
+            "9 MHz (/4)",
+            "4.5 MHz (/8)",
+            "2.25 MHz (/16)",
+            "1.125 MHz (/32)",
+            "562.5 kHz (/64)",
+            "281.25 kHz (/128)",
+            "140.6 kHz (/256)"
+        };
+
+        public static readonly string[] SpiModeNames =
+        {
+            "Mode 0 (CPOL=0 CPHA=0)",
+            "Mode 1 (CPOL=0 CPHA=1)",
+            "Mode 2 (CPOL=1 CPHA=0)",
+            "Mode 3 (CPOL=1 CPHA=1)"
+        };
+
+        /// <summary>
+        /// SPI 预分频编码转显示名称。
+        /// </summary>
+        public static string SpiPrescalerName(byte code)
+        {
+            if (code < SpiPrescalerNames.Length)
+            {
+                return SpiPrescalerNames[code];
+            }
+            return "未知(" + code.ToString() + ")";
+        }
+
+        /// <summary>
+        /// SPI 模式编码转显示名称。
+        /// </summary>
+        public static string SpiModeName(byte mode)
+        {
+            if (mode < SpiModeNames.Length)
+            {
+                return SpiModeNames[mode];
+            }
+            return "未知(" + mode.ToString() + ")";
+        }
 
         // ---- 状态码 ----
         public const byte StatusOk = 0;

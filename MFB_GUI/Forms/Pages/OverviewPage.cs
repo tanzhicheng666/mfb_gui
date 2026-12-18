@@ -215,8 +215,8 @@ namespace Mfb.Gui.Pages
             tiles.Controls.Add(i2cTile, 1, 0);
 
             CardPanel spiTile = CreateModuleTile("USB-SPI",
-                "固件已可切换模式；上位机页面与命令协议待实现",
-                "PB12 CS · PB13 SCK · PB14 MISO · PB15 MOSI", "模式已通", Theme.Yellow);
+                "上位机切换主/从、Mode 0-3、分频/位序、主机传输与从机 CS 定界帧监视",
+                "PB12 CS · PB13 SCK · PB14 MISO · PB15 MOSI", "可用", Theme.Green);
             spiTile.Margin = new Padding(0, 6, 10, 8);
             tiles.Controls.Add(spiTile, 0, 1);
 

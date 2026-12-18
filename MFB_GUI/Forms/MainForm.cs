@@ -138,19 +138,7 @@ namespace Mfb.Gui.Forms
             _pages[NavIcon.Overview] = _overviewPage;
             _pages[NavIcon.Uart] = _uartPage;
             _pages[NavIcon.I2c] = new I2cPage(_mfb);
-            _pages[NavIcon.Spi] = new PlaceholderPage(
-                "USB-SPI",
-                "USB ↔ SPI2 · PB12 (CS) / PB13 (SCK) / PB14 (MISO) / PB15 (MOSI)",
-                "规划中",
-                Theme.Yellow,
-                "固件已支持切换到 SPI 模式；上位机 SPI 调试页与 SPI 命令协议待实现。",
-                new string[]
-                {
-                    "主机 / 从机角色切换，Mode 0-3（CPOL / CPHA）",
-                    "时钟预分频、CS 自动 / 手动、MSB / LSB 位序",
-                    "全双工 TX / RX 传输与回环测试",
-                    "传输记录与 CRC16 校验"
-                });
+            _pages[NavIcon.Spi] = new SpiPage(_mfb);
             _pages[NavIcon.Daplink] = new PlaceholderPage(
                 "DAPLink · SWD 调试",
                 "简易 CMSIS-DAP · SWD: PA13 (SWDIO) / PA14 (SWCLK) / nRESET",
