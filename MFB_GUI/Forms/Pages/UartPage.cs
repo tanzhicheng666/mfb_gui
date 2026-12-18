@@ -239,8 +239,8 @@ namespace Mfb.Gui.Pages
             mainGrid.Margin = new Padding(0, 8, 0, 0);
             mainGrid.ColumnCount = 2;
             mainGrid.RowCount = 1;
-            mainGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            mainGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 300F));
+            mainGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 74F));
+            mainGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26F));
             mainGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             root.Controls.Add(mainGrid, 0, 2);
 
@@ -251,8 +251,8 @@ namespace Mfb.Gui.Pages
             leftColumn.ColumnCount = 1;
             leftColumn.RowCount = 2;
             leftColumn.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            leftColumn.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            leftColumn.RowStyles.Add(new RowStyle(SizeType.Absolute, 166F));
+            leftColumn.RowStyles.Add(new RowStyle(SizeType.Percent, 71F));
+            leftColumn.RowStyles.Add(new RowStyle(SizeType.Percent, 29F));
             mainGrid.Controls.Add(leftColumn, 0, 0);
 
             leftColumn.Controls.Add(CreateReceiveCard(), 0, 0);
@@ -602,21 +602,21 @@ namespace Mfb.Gui.Pages
             column.ColumnCount = 1;
             column.RowCount = 3;
             column.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            column.RowStyles.Add(new RowStyle(SizeType.Absolute, 168F));
-            column.RowStyles.Add(new RowStyle(SizeType.Absolute, 198F));
-            column.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            column.RowStyles.Add(new RowStyle(SizeType.Percent, 30F));
+            column.RowStyles.Add(new RowStyle(SizeType.Percent, 35F));
+            column.RowStyles.Add(new RowStyle(SizeType.Percent, 35F));
 
             CardPanel statsCard = CreateKvCard("流量统计",
                 new string[] { "RX 接收", "TX 发送", "帧错误", "溢出 / 丢弃" },
                 new string[] { "0 B", "0 B", "0", "0 / 0" },
-                new Color[] { Theme.Green, Theme.Accent, Theme.Text, Theme.Text });
+                new Color[] { Theme.Green, Theme.Accent, Theme.Text, Theme.Text }, true);
             statsCard.Margin = new Padding(0, 0, 0, 12);
             column.Controls.Add(statsCard, 0, 0);
 
             CardPanel paramsCard = CreateKvCard("串口参数",
                 new string[] { "端口", "波特率", "格式", "状态" },
                 new string[] { "--", "--", "--", "已关闭" },
-                new Color[] { Theme.Text, Theme.Text, Theme.Text, Theme.TextDim });
+                new Color[] { Theme.Text, Theme.Text, Theme.Text, Theme.TextDim }, false);
             paramsCard.Margin = new Padding(0, 0, 0, 12);
             column.Controls.Add(paramsCard, 0, 1);
 
@@ -642,7 +642,8 @@ namespace Mfb.Gui.Pages
             return column;
         }
 
-        private CardPanel CreateKvCard(string titleText, string[] keys, string[] values, Color[] valueColors)
+        private CardPanel CreateKvCard(string titleText, string[] keys, string[] values,
+            Color[] valueColors, bool showResetButton)
         {
             CardPanel card = new CardPanel();
             card.Dock = DockStyle.Fill;
@@ -693,9 +694,45 @@ namespace Mfb.Gui.Pages
                 table.Controls.Add(valueLabel, 1, index);
             }
 
-            card.Controls.Add(table);
-            card.Controls.Add(title);
+            if (showResetButton)
+            {
+                Panel header = new Panel();
+                header.Dock = DockStyle.Top;
+                header.Height = 28;
+                header.BackColor = Theme.Panel;
+
+                title.Dock = DockStyle.Fill;
+                header.Controls.Add(title);
+
+                FlatButton resetButton = new FlatButton();
+                resetButton.Text = "清零";
+                resetButton.ButtonStyle = FlatButtonStyle.Ghost;
+                resetButton.Font = Theme.SmallFont;
+                resetButton.Size = new Size(56, 24);
+                resetButton.Dock = DockStyle.Right;
+                resetButton.Click += delegate
+                {
+                    ResetCounters();
+                };
+                header.Controls.Add(resetButton);
+
+                card.Controls.Add(table);
+                card.Controls.Add(header);
+            }
+            else
+            {
+                card.Controls.Add(table);
+                card.Controls.Add(title);
+            }
             return card;
+        }
+
+        private void ResetCounters()
+        {
+            _rxBytes = 0;
+            _txBytes = 0;
+            UpdateCounters();
+            AppendSystemLine("流量统计已清零", Theme.TextDim);
         }
 
         private static Label[] CollectValueLabels(CardPanel card)
