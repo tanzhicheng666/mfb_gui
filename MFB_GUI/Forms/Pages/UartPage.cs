@@ -57,11 +57,6 @@ namespace Mfb.Gui.Pages
         private int _rxHexBytesOnLine;
 
         /// <summary>
-        /// RX/TX 字节计数变化时触发，参数依次为接收字节数、发送字节数。
-        /// </summary>
-        public event Action<int, int> CountersChanged;
-
-        /// <summary>
         /// 串口当前是否已打开。
         /// </summary>
         public bool IsOpen
@@ -401,16 +396,6 @@ namespace Mfb.Gui.Pages
                 ApplySerialSettings();
             };
             flow.Controls.Add(applyButton);
-
-            Label note = new Label();
-            note.Text = "修改后点「应用设置」· CDC Line Coding → USART1";
-            note.Font = Theme.MonoSmallFont;
-            note.ForeColor = Theme.TextMuted;
-            note.BackColor = Theme.Panel;
-            note.AutoSize = true;
-            note.UseMnemonic = false;
-            note.Margin = new Padding(8, 7, 0, 0);
-            flow.Controls.Add(note);
 
             return card;
         }
@@ -1138,10 +1123,6 @@ namespace Mfb.Gui.Pages
             if (_statTxValue != null)
             {
                 _statTxValue.Text = string.Format("{0:N0} B", _txBytes);
-            }
-            if (CountersChanged != null)
-            {
-                CountersChanged(_rxBytes, _txBytes);
             }
         }
 

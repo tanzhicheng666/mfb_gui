@@ -34,7 +34,6 @@ namespace Mfb.Gui.Forms
         private FlatButton _connectButton;
         private Panel _contentPanel;
         private Label _statusConnLabel;
-        private Label _statusCounterLabel;
 
         public MainForm()
         {
@@ -108,7 +107,6 @@ namespace Mfb.Gui.Forms
         {
             _overviewPage = new OverviewPage();
             _uartPage = new UartPage(_uart);
-            _uartPage.CountersChanged += OnCountersChanged;
 
             _pages[NavIcon.Overview] = _overviewPage;
             _pages[NavIcon.Uart] = _uartPage;
@@ -468,15 +466,6 @@ namespace Mfb.Gui.Forms
             right.Padding = new Padding(0, 6, 14, 0);
             statusBar.Controls.Add(right);
 
-            _statusCounterLabel = new Label();
-            _statusCounterLabel.Text = "RX 0 B · TX 0 B";
-            _statusCounterLabel.Font = Theme.MonoSmallFont;
-            _statusCounterLabel.ForeColor = Theme.TextDim;
-            _statusCounterLabel.BackColor = Theme.StatusBar;
-            _statusCounterLabel.AutoSize = true;
-            _statusCounterLabel.UseMnemonic = false;
-            _statusCounterLabel.Margin = new Padding(0, 0, 14, 0);
-            right.Controls.Add(_statusCounterLabel);
             right.Controls.Add(CreateStatusLabel("MFB Studio v0.1.0", Theme.TextMuted));
 
             return statusBar;
@@ -629,11 +618,6 @@ namespace Mfb.Gui.Forms
             UpdateConnectionUi(false, string.Empty);
             _statusConnLabel.Text = "● 串口断开，详见接收区日志";
             _statusConnLabel.ForeColor = Theme.Red;
-        }
-
-        private void OnCountersChanged(int rxBytes, int txBytes)
-        {
-            _statusCounterLabel.Text = string.Format("RX {0:N0} B · TX {1:N0} B", rxBytes, txBytes);
         }
 
         private void UpdateConnectionUi(bool connected, string portName)
