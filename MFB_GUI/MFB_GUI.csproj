@@ -65,12 +65,17 @@
     <Compile Include="Controls\StatusPill.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Services\MfbProtocol.cs" />
+    <Compile Include="Services\MfbClient.cs" />
     <Compile Include="Services\PortInfo.cs" />
     <Compile Include="Services\UartService.cs" />
     <Compile Include="Forms\MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\Pages\OverviewPage.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Forms\Pages\I2cPage.cs">
       <SubType>UserControl</SubType>
     </Compile>
     <Compile Include="Forms\Pages\PlaceholderPage.cs">

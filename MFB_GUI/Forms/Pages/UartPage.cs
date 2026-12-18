@@ -22,6 +22,7 @@ namespace Mfb.Gui.Pages
         private const int RxIdleBreakMs = 60;
 
         private readonly UartService _uart;
+        private readonly MfbClient _mfb;
         private readonly Timer _rxFlushTimer;
         private readonly Timer _autoSendTimer;
 
@@ -65,11 +66,12 @@ namespace Mfb.Gui.Pages
         }
 
         /// <summary>
-        /// 创建 USB-UART 页并共享外部传入的串口服务。
+        /// 创建 USB-UART 页并共享外部传入的串口服务与协议客户端。
         /// </summary>
-        public UartPage(UartService uart)
+        public UartPage(UartService uart, MfbClient mfb)
         {
             _uart = uart;
+            _mfb = mfb;
 
             BackColor = Theme.Background;
             Dock = DockStyle.Fill;
@@ -85,7 +87,7 @@ namespace Mfb.Gui.Pages
 
             BuildLayout();
 
-            _uart.DataReceived += OnDataReceived;
+            _mfb.UartDataReceived += OnDataReceived;
             _uart.StatusChanged += OnServiceStatusChanged;
             _uart.ErrorOccurred += OnServiceErrorOccurred;
 
@@ -117,6 +119,7 @@ namespace Mfb.Gui.Pages
             try
             {
                 _uart.Open(portName, baudRate, dataBits, parity, stopBits);
+                ProbeAfterOpen();
                 return true;
             }
             catch (Exception ex)
@@ -141,6 +144,30 @@ namespace Mfb.Gui.Pages
         public void ShowWarning(string message)
         {
             AppendSystemLine(message, Theme.Yellow);
+        }
+
+        private void ProbeAfterOpen()
+        {
+            if (_mfb.Probe())
+            {
+                MfbInfo info = _mfb.Info;
+                if (info != null)
+                {
+                    AppendSystemLine(string.Format("已识别 MFB 协议 v{0}.{1}，当前工作模式：{2}",
+                        info.FirmwareMajor, info.FirmwareMinor,
+                        MfbProtocol.ModeName(info.ActiveMode)), Theme.TextDim);
+                    if (info.ActiveMode != MfbProtocol.ModeUart)
+                    {
+                        ShowWarning(string.Format(
+                            "当前设备工作模式为 {0}，不是 UART；请点击顶部「模式」按钮切换到 UART。",
+                            MfbProtocol.ModeName(info.ActiveMode)));
+                    }
+                }
+            }
+            else
+            {
+                AppendSystemLine("未检测到 MFB 协议应答：请确认固件已升级为 MFB Studio 命令固件。", Theme.Yellow);
+            }
         }
 
         private bool TryReadLineSettings(out int baudRate, out int dataBits,
@@ -213,6 +240,7 @@ namespace Mfb.Gui.Pages
             }
 
             UpdateConnectionUi(true);
+            ProbeAfterOpen();
             AppendSystemLine(string.Format("已应用串口参数: {0} {1}",
                 baudRate, BuildFormatText()), Theme.Green);
         }
@@ -225,7 +253,7 @@ namespace Mfb.Gui.Pages
                 _rxFlushTimer.Dispose();
                 _autoSendTimer.Stop();
                 _autoSendTimer.Dispose();
-                _uart.DataReceived -= OnDataReceived;
+                _mfb.UartDataReceived -= OnDataReceived;
                 _uart.StatusChanged -= OnServiceStatusChanged;
                 _uart.ErrorOccurred -= OnServiceErrorOccurred;
             }
@@ -814,7 +842,7 @@ namespace Mfb.Gui.Pages
             title.TextAlign = ContentAlignment.MiddleLeft;
 
             Label body = new Label();
-            body.Text = "固件需编译为 UART 透传模式后使用：USB CDC 虚拟串口与 USART1 透传，波特率等参数由 CDC Line Coding 下发。打开设备后可直接与 PA9 / PA10 上的串口设备通信。";
+            body.Text = "固件通过 MFB 命令协议将 UART 数据转发到 USART1（PA9 TX / PA10 RX），波特率等参数由 CDC Line Coding 下发。请先确认顶部「模式」为 UART。";
             body.Font = Theme.SmallFont;
             body.ForeColor = Theme.TextMuted;
             body.BackColor = Theme.Panel;
@@ -886,7 +914,17 @@ namespace Mfb.Gui.Pages
                 return;
             }
 
-            if (_uart.Send(data))
+            if (!_mfb.IsProtocolAvailable)
+            {
+                if (!quiet)
+                {
+                    AppendSystemLine("MFB 协议未就绪，无法发送；请重新连接或升级固件。", Theme.Yellow);
+                }
+                return;
+            }
+
+            byte status = _mfb.UartSend(data);
+            if (status == MfbProtocol.StatusOk)
             {
                 _txBytes += data.Length;
                 UpdateCounters();
@@ -894,6 +932,10 @@ namespace Mfb.Gui.Pages
                     ? FormatHex(data)
                     : EscapeText(Encoding.UTF8.GetString(data));
                 AppendLine("TX", Theme.Accent, body, Theme.Text);
+            }
+            else if (!quiet)
+            {
+                AppendSystemLine("串口发送失败: " + MfbProtocol.StatusText(status), Theme.Red);
             }
         }
 

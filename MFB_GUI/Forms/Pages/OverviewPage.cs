@@ -203,20 +203,20 @@ namespace Mfb.Gui.Pages
             }
 
             CardPanel uartTile = CreateModuleTile("USB-UART 透传",
-                "USB CDC 虚拟串口 ↔ USART1，需固件为 UART 透传模式",
-                "PA9 TX · PA10 RX", "上位机可用", Theme.Green);
+                "USB CDC 虚拟串口 ↔ USART1，命令帧传输，波特率由 Line Coding 下发",
+                "PA9 TX · PA10 RX", "可用", Theme.Green);
             uartTile.Margin = new Padding(0, 6, 10, 8);
             tiles.Controls.Add(uartTile, 0, 0);
 
             CardPanel i2cTile = CreateModuleTile("I2C 调试",
-                "固件为双板固定帧桥接；上位机调试页待实现",
-                "PB6 SCL · PB7 SDA", "固件已通", Theme.Yellow);
+                "上位机切换主/从、总线扫描、读写与从机数据监视",
+                "PB6 SCL · PB7 SDA", "可用", Theme.Green);
             i2cTile.Margin = new Padding(0, 6, 0, 8);
             tiles.Controls.Add(i2cTile, 1, 0);
 
             CardPanel spiTile = CreateModuleTile("SPI 调试",
-                "固件为双板固定帧桥接；上位机调试页待实现",
-                "PB12 CS · PB13 SCK · PB14 MISO · PB15 MOSI", "固件已通", Theme.Yellow);
+                "固件已可切换模式；上位机页面与命令协议待实现",
+                "PB12 CS · PB13 SCK · PB14 MISO · PB15 MOSI", "模式已通", Theme.Yellow);
             spiTile.Margin = new Padding(0, 6, 10, 8);
             tiles.Controls.Add(spiTile, 0, 1);
 

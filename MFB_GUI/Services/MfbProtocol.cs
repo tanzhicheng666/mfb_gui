@@ -1,0 +1,166 @@
+using System;
+
+namespace Mfb.Gui.Services
+{
+    /// <summary>
+    /// MFB Studio 命令帧协议常量与编解码（纯函数，无 UI / 串口依赖）。
+    ///
+    /// 帧格式：AA 55 | CMD | SEQ | LEN | PAYLOAD[LEN] | CRC16(低字节在前)
+    /// CRC16-CCITT-FALSE（poly 0x1021，init 0xFFFF），覆盖 CMD/SEQ/LEN/PAYLOAD。
+    /// </summary>
+    public static class MfbProtocol
+    {
+        // ---- 帧常量 ----
+        public const byte Sof1 = 0xAA;
+        public const byte Sof2 = 0x55;
+        public const int MaxPayload = 80;
+
+        // ---- 命令码 ----
+        public const byte CmdSysGetInfo = 0x01;
+        public const byte CmdModeSet = 0x02;
+        public const byte CmdI2cGetState = 0x10;
+        public const byte CmdI2cSetRole = 0x11;
+        public const byte CmdI2cSetConfig = 0x12;
+        public const byte CmdI2cScan = 0x20;
+        public const byte CmdI2cMasterWrite = 0x21;
+        public const byte CmdI2cMasterRead = 0x22;
+        public const byte CmdI2cMasterWriteRead = 0x23;
+        public const byte CmdI2cSlaveSetTx = 0x30;
+        public const byte CmdI2cSlaveClearRx = 0x31;
+        public const byte CmdI2cEvent = 0x32;
+        public const byte CmdI2cGetRx = 0x33;
+        public const byte CmdUartTx = 0x40;
+        public const byte CmdUartRx = 0x41;
+
+        // ---- 模式 ----
+        public const byte ModeUart = 0;
+        public const byte ModeI2c = 1;
+        public const byte ModeSpi = 2;
+
+        // ---- I2C 角色 ----
+        public const byte I2cRoleMaster = 0;
+        public const byte I2cRoleSlave = 1;
+
+        // ---- I2C 速率编码 ----
+        public const byte I2cSpeed100K = 0;
+        public const byte I2cSpeed400K = 1;
+
+        // ---- I2C 事件 ----
+        public const byte I2cEventRxDone = 1;
+        public const byte I2cEventTxDone = 2;
+        public const byte I2cEventError = 3;
+        public const byte I2cEventAddrWrite = 4;
+        public const byte I2cEventAddrRead = 5;
+
+        // ---- 状态码 ----
+        public const byte StatusOk = 0;
+        public const byte StatusNack = 1;
+        public const byte StatusTimeout = 3;
+        public const byte StatusBusError = 4;
+        public const byte StatusInvalidParam = 5;
+        public const byte StatusStateNotAllowed = 6;
+        public const byte StatusNotSupported = 7;
+        public const byte StatusCommTimeout = 0xFE;
+        public const byte StatusCommError = 0xFF;
+
+        /// <summary>
+        /// CRC16-CCITT-FALSE。
+        /// </summary>
+        public static ushort Crc16(byte[] data, int offset, int count)
+        {
+            ushort crc = 0xFFFF;
+            for (int index = 0; index < count; index++)
+            {
+                crc ^= (ushort)((ushort)data[offset + index] << 8);
+                for (int bit = 0; bit < 8; bit++)
+                {
+                    if ((crc & 0x8000) != 0)
+                    {
+                        crc = (ushort)((crc << 1) ^ 0x1021);
+                    }
+                    else
+                    {
+                        crc = (ushort)(crc << 1);
+                    }
+                }
+            }
+            return crc;
+        }
+
+        /// <summary>
+        /// 组一帧完整数据（含帧头和 CRC）。
+        /// </summary>
+        public static byte[] BuildFrame(byte cmd, byte seq, byte[] payload)
+        {
+            int length = payload == null ? 0 : payload.Length;
+            if (length > MaxPayload)
+            {
+                throw new ArgumentException("payload too long");
+            }
+
+            byte[] frame = new byte[7 + length];
+            frame[0] = Sof1;
+            frame[1] = Sof2;
+            frame[2] = cmd;
+            frame[3] = seq;
+            frame[4] = (byte)length;
+            for (int index = 0; index < length; index++)
+            {
+                frame[5 + index] = payload[index];
+            }
+
+            ushort crc = Crc16(frame, 2, 3 + length);
+            frame[5 + length] = (byte)(crc & 0xFF);
+            frame[6 + length] = (byte)((crc >> 8) & 0xFF);
+            return frame;
+        }
+
+        /// <summary>
+        /// 状态码转中文说明。
+        /// </summary>
+        public static string StatusText(byte status)
+        {
+            switch (status)
+            {
+                case StatusOk:
+                    return "OK";
+                case StatusNack:
+                    return "NACK（设备无应答）";
+                case StatusTimeout:
+                    return "超时";
+                case StatusBusError:
+                    return "总线错误";
+                case StatusInvalidParam:
+                    return "参数无效";
+                case StatusStateNotAllowed:
+                    return "状态不允许";
+                case StatusNotSupported:
+                    return "不支持";
+                case StatusCommTimeout:
+                    return "通信超时（无应答）";
+                case StatusCommError:
+                    return "通信失败";
+                default:
+                    return "未知错误(" + status.ToString() + ")";
+            }
+        }
+
+        /// <summary>
+        /// 工作模式名称。
+        /// </summary>
+        public static string ModeName(byte mode)
+        {
+            switch (mode)
+            {
+                case ModeUart:
+                    return "UART";
+                case ModeI2c:
+                    return "I2C";
+                case ModeSpi:
+                    return "SPI";
+                default:
+                    return "未知";
+            }
+        }
+    }
+}

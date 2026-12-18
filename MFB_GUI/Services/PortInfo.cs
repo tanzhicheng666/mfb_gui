@@ -68,7 +68,7 @@ namespace Mfb.Gui.Services
         {
             if (upperDeviceId.Contains("PID_5740"))
             {
-                return "USB-UART 透传模式";
+                return "MFB 协议固件";
             }
             if (upperDeviceId.Contains("PID_5743"))
             {

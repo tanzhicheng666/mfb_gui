@@ -23,6 +23,7 @@ namespace Mfb.Gui.Forms
             ref int attributeValue, int attributeSize);
 
         private readonly UartService _uart = new UartService();
+        private readonly MfbClient _mfb;
         private readonly List<NavButton> _navButtons = new List<NavButton>();
         private readonly Dictionary<NavIcon, NavButton> _navMap = new Dictionary<NavIcon, NavButton>();
         private readonly Dictionary<NavIcon, UserControl> _pages = new Dictionary<NavIcon, UserControl>();
@@ -32,6 +33,7 @@ namespace Mfb.Gui.Forms
         private ComboBox _portCombo;
         private StatusPill _connectPill;
         private FlatButton _connectButton;
+        private FlatButton _modeButton;
         private Panel _contentPanel;
         private Label _statusConnLabel;
 
@@ -46,6 +48,7 @@ namespace Mfb.Gui.Forms
             Font = Theme.BaseFont;
             DoubleBuffered = true;
 
+            _mfb = new MfbClient(_uart);
             InitPages();
             BuildLayout();
             AddPagesToContent();
@@ -53,9 +56,11 @@ namespace Mfb.Gui.Forms
 
             _uart.StatusChanged += OnUartStatusChanged;
             _uart.ErrorOccurred += OnUartErrorOccurred;
+            _mfb.InfoChanged += OnMfbInfoChanged;
 
             RefreshPorts();
             UpdateConnectionUi(false, string.Empty);
+            UpdateModeButton(null);
         }
 
         protected override void OnLoad(EventArgs e)
@@ -106,29 +111,17 @@ namespace Mfb.Gui.Forms
         private void InitPages()
         {
             _overviewPage = new OverviewPage();
-            _uartPage = new UartPage(_uart);
+            _uartPage = new UartPage(_uart, _mfb);
 
             _pages[NavIcon.Overview] = _overviewPage;
             _pages[NavIcon.Uart] = _uartPage;
-            _pages[NavIcon.I2c] = new PlaceholderPage(
-                "I2C 调试器",
-                "USB ↔ I2C1 · PB6 (SCL) / PB7 (SDA) · 板载上拉 4.7 kΩ · 最高 400 kHz",
-                "规划中",
-                Theme.Yellow,
-                "当前固件为固定 64 字节帧桥接（最多 61 B 数据 + CRC16）；总线扫描与寄存器读写需要固件增加命令协议。",
-                new string[]
-                {
-                    "主机 / 从机角色切换（100 kHz / 400 kHz）",
-                    "总线扫描、设备地址探测",
-                    "寄存器读写与事务记录（ACK / NACK）",
-                    "从机模式本机地址 0x30"
-                });
+            _pages[NavIcon.I2c] = new I2cPage(_mfb);
             _pages[NavIcon.Spi] = new PlaceholderPage(
                 "SPI 调试器",
                 "USB ↔ SPI2 · PB12 (CS) / PB13 (SCK) / PB14 (MISO) / PB15 (MOSI)",
                 "规划中",
                 Theme.Yellow,
-                "当前固件为固定 64 字节帧桥接（最多 61 B 数据 + CRC16），主机每 2 ms 轮询；Mode 0-3 与可变长度传输需要固件增加命令协议。",
+                "固件已支持切换到 SPI 模式；上位机 SPI 调试页与 SPI 命令协议待实现。",
                 new string[]
                 {
                     "主机 / 从机角色切换，Mode 0-3（CPOL / CPHA）",
@@ -262,6 +255,17 @@ namespace Mfb.Gui.Forms
                 OnConnectClicked();
             };
             left.Controls.Add(_connectButton);
+
+            _modeButton = new FlatButton();
+            _modeButton.Text = "模式: --";
+            _modeButton.Size = new Size(118, 30);
+            _modeButton.Margin = new Padding(8, 0, 0, 0);
+            _modeButton.Enabled = false;
+            _modeButton.Click += delegate
+            {
+                ShowModeMenu();
+            };
+            left.Controls.Add(_modeButton);
 
             return toolbar;
         }
@@ -618,6 +622,85 @@ namespace Mfb.Gui.Forms
             UpdateConnectionUi(false, string.Empty);
             _statusConnLabel.Text = "● 串口断开，详见接收区日志";
             _statusConnLabel.ForeColor = Theme.Red;
+        }
+
+        private void OnMfbInfoChanged(MfbInfo info)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<MfbInfo>(OnMfbInfoChanged), info);
+                return;
+            }
+            UpdateModeButton(info);
+        }
+
+        private void UpdateModeButton(MfbInfo info)
+        {
+            if (_modeButton == null)
+            {
+                return;
+            }
+            if (info == null || !_mfb.IsProtocolAvailable)
+            {
+                _modeButton.Text = "模式: --";
+                _modeButton.Enabled = false;
+                return;
+            }
+            _modeButton.Text = "模式: " + MfbProtocol.ModeName(info.ActiveMode);
+            _modeButton.Enabled = true;
+        }
+
+        private void ShowModeMenu()
+        {
+            MfbInfo info = _mfb.Info;
+            if (info == null)
+            {
+                return;
+            }
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.BackColor = Theme.Panel;
+            menu.ForeColor = Theme.Text;
+            menu.ShowImageMargin = false;
+
+            AddModeMenuItem(menu, MfbProtocol.ModeUart);
+            AddModeMenuItem(menu, MfbProtocol.ModeI2c);
+            AddModeMenuItem(menu, MfbProtocol.ModeSpi);
+
+            menu.Show(_modeButton, new Point(0, _modeButton.Height));
+        }
+
+        private void AddModeMenuItem(ContextMenuStrip menu, byte mode)
+        {
+            ToolStripMenuItem item = new ToolStripMenuItem("切换到 " + MfbProtocol.ModeName(mode));
+            item.ForeColor = Theme.Text;
+            item.BackColor = Theme.Panel;
+            item.Click += delegate
+            {
+                ApplyDeviceMode(mode);
+            };
+            menu.Items.Add(item);
+        }
+
+        private void ApplyDeviceMode(byte mode)
+        {
+            MfbInfo info = _mfb.Info;
+            if (info == null)
+            {
+                return;
+            }
+            if (info.ActiveMode == mode)
+            {
+                return;
+            }
+            byte status = _mfb.ModeSet(mode);
+            if (status != MfbProtocol.StatusOk)
+            {
+                MessageBox.Show(this,
+                    "切换工作模式失败: " + MfbProtocol.StatusText(status),
+                    "MFB Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            UpdateModeButton(_mfb.Info);
         }
 
         private void UpdateConnectionUi(bool connected, string portName)
