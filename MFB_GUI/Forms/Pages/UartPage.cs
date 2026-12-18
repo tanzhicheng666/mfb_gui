@@ -44,6 +44,9 @@ namespace Mfb.Gui.Pages
         private Label _paramStateValue;
         private int _rxBytes;
         private int _txBytes;
+        private bool _receiveAtLineStart = true;
+        private bool _receiveLineHasPayload;
+        private bool _rxPendingCr;
 
         /// <summary>
         /// RX/TX 字节计数变化时触发，参数依次为接收字节数、发送字节数。
@@ -90,36 +93,14 @@ namespace Mfb.Gui.Pages
             }
 
             int baudRate;
-            if (!int.TryParse(_baudCombo.Text, out baudRate) || baudRate <= 0)
-            {
-                AppendSystemLine("波特率无效: " + _baudCombo.Text, Theme.Yellow);
-                return false;
-            }
-
             int dataBits;
-            if (!int.TryParse(_dataBitsCombo.Text, out dataBits))
+            Parity parity;
+            StopBits stopBits;
+            string error;
+            if (!TryReadLineSettings(out baudRate, out dataBits, out parity, out stopBits, out error))
             {
-                dataBits = 8;
-            }
-
-            Parity parity = Parity.None;
-            if (_parityCombo.Text == "Odd")
-            {
-                parity = Parity.Odd;
-            }
-            else if (_parityCombo.Text == "Even")
-            {
-                parity = Parity.Even;
-            }
-
-            StopBits stopBits = StopBits.One;
-            if (_stopBitsCombo.Text == "1.5")
-            {
-                stopBits = StopBits.OnePointFive;
-            }
-            else if (_stopBitsCombo.Text == "2")
-            {
-                stopBits = StopBits.Two;
+                AppendSystemLine(error, Theme.Yellow);
+                return false;
             }
 
             try
@@ -149,6 +130,80 @@ namespace Mfb.Gui.Pages
         public void ShowWarning(string message)
         {
             AppendSystemLine(message, Theme.Yellow);
+        }
+
+        private bool TryReadLineSettings(out int baudRate, out int dataBits,
+            out Parity parity, out StopBits stopBits, out string error)
+        {
+            baudRate = 115200;
+            dataBits = 8;
+            parity = Parity.None;
+            stopBits = StopBits.One;
+            error = string.Empty;
+
+            if (!int.TryParse(_baudCombo.Text, out baudRate) || baudRate <= 0)
+            {
+                error = "波特率无效: " + _baudCombo.Text;
+                return false;
+            }
+            if (!int.TryParse(_dataBitsCombo.Text, out dataBits))
+            {
+                dataBits = 8;
+            }
+            if (_parityCombo.Text == "Odd")
+            {
+                parity = Parity.Odd;
+            }
+            else if (_parityCombo.Text == "Even")
+            {
+                parity = Parity.Even;
+            }
+            if (_stopBitsCombo.Text == "1.5")
+            {
+                stopBits = StopBits.OnePointFive;
+            }
+            else if (_stopBitsCombo.Text == "2")
+            {
+                stopBits = StopBits.Two;
+            }
+            return true;
+        }
+
+        private void ApplySerialSettings()
+        {
+            int baudRate;
+            int dataBits;
+            Parity parity;
+            StopBits stopBits;
+            string error;
+            if (!TryReadLineSettings(out baudRate, out dataBits, out parity, out stopBits, out error))
+            {
+                AppendSystemLine(error, Theme.Yellow);
+                return;
+            }
+
+            if (!_uart.IsOpen)
+            {
+                UpdateConnectionUi(false);
+                AppendSystemLine(string.Format("参数已设为 {0} {1}，连接时生效",
+                    baudRate, BuildFormatText()), Theme.TextDim);
+                return;
+            }
+
+            try
+            {
+                _uart.ApplySettings(baudRate, dataBits, parity, stopBits);
+            }
+            catch (Exception ex)
+            {
+                AppendSystemLine("应用串口参数失败: " + ex.Message, Theme.Red);
+                UpdateConnectionUi(false);
+                return;
+            }
+
+            UpdateConnectionUi(true);
+            AppendSystemLine(string.Format("已应用串口参数: {0} {1}",
+                baudRate, BuildFormatText()), Theme.Green);
         }
 
         protected override void Dispose(bool disposing)
@@ -243,7 +298,7 @@ namespace Mfb.Gui.Pages
             _clearButton.Size = new Size(78, 30);
             _clearButton.Click += delegate
             {
-                _receiveBox.Clear();
+                ClearReceiveLog();
             };
             header.Controls.Add(_clearButton);
 
@@ -316,14 +371,25 @@ namespace Mfb.Gui.Pages
             flow.Controls.Add(CreateFieldLabel("停止位"));
             flow.Controls.Add(_stopBitsCombo);
 
+            FlatButton applyButton = new FlatButton();
+            applyButton.Text = "应用设置";
+            applyButton.ButtonStyle = FlatButtonStyle.Primary;
+            applyButton.Size = new Size(84, 28);
+            applyButton.Margin = new Padding(2, 0, 10, 0);
+            applyButton.Click += delegate
+            {
+                ApplySerialSettings();
+            };
+            flow.Controls.Add(applyButton);
+
             Label note = new Label();
-            note.Text = "CDC Line Coding → USART1";
+            note.Text = "修改后点「应用设置」· CDC Line Coding → USART1";
             note.Font = Theme.MonoSmallFont;
             note.ForeColor = Theme.TextMuted;
             note.BackColor = Theme.Panel;
             note.AutoSize = true;
             note.UseMnemonic = false;
-            note.Margin = new Padding(16, 7, 0, 0);
+            note.Margin = new Padding(8, 7, 0, 0);
             flow.Controls.Add(note);
 
             return card;
@@ -401,7 +467,7 @@ namespace Mfb.Gui.Pages
             clearSmall.Margin = new Padding(0, 0, 0, 0);
             clearSmall.Click += delegate
             {
-                _receiveBox.Clear();
+                ClearReceiveLog();
             };
             tools.Controls.Add(clearSmall);
 
@@ -422,7 +488,7 @@ namespace Mfb.Gui.Pages
             _receiveBox.DetectUrls = false;
             _receiveBox.WordWrap = false;
             _receiveBox.HideSelection = false;
-            _receiveBox.ScrollBars = RichTextBoxScrollBars.Vertical;
+            _receiveBox.ScrollBars = RichTextBoxScrollBars.Both;
             consoleWrapper.Controls.Add(_receiveBox);
 
             return card;
@@ -827,9 +893,7 @@ namespace Mfb.Gui.Pages
 
             _rxBytes += data.Length;
             UpdateCounters();
-
-            string body = _hexReceiveCheck.Checked ? FormatHex(data) : FormatAscii(data);
-            AppendLine("RX", Theme.Green, body, Theme.Text);
+            AppendReceivedStream(data);
         }
 
         private void OnServiceStatusChanged(string status)
@@ -928,30 +992,161 @@ namespace Mfb.Gui.Pages
                 return;
             }
 
-            if (_receiveBox.Lines.Length > MaxReceiveLines)
-            {
-                _receiveBox.Clear();
-            }
+            TrimReceiveBoxIfNeeded();
 
-            _receiveBox.SelectionStart = _receiveBox.TextLength;
-            _receiveBox.SelectionLength = 0;
+            if (!_receiveAtLineStart)
+            {
+                EndReceiveLine();
+            }
 
             if (_timestampCheck.Checked)
             {
-                _receiveBox.SelectionColor = Theme.TextMuted;
-                _receiveBox.AppendText("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] ");
+                AppendReceiveText("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] ", Theme.TextMuted);
+            }
+            AppendReceiveText(tag + " ", tagColor);
+            AppendReceiveText(body + Environment.NewLine, bodyColor);
+
+            _receiveAtLineStart = true;
+            _receiveLineHasPayload = false;
+            _rxPendingCr = false;
+            ScrollReceiveToEnd();
+        }
+
+        /// <summary>
+        /// 接收数据按“字节流”连续显示：同一行内不因为 USB/串口分包而换行，
+        /// 只有数据本身带 CR/LF 时才换行；HEX 模式按空格分隔连续追加。
+        /// </summary>
+        private void AppendReceivedStream(byte[] data)
+        {
+            if (_receiveBox == null || _receiveBox.IsDisposed)
+            {
+                return;
             }
 
-            _receiveBox.SelectionColor = tagColor;
-            _receiveBox.AppendText(tag + " ");
-            _receiveBox.SelectionColor = bodyColor;
-            _receiveBox.AppendText(body + Environment.NewLine);
+            TrimReceiveBoxIfNeeded();
 
+            if (_hexReceiveCheck.Checked)
+            {
+                _rxPendingCr = false;
+                for (int index = 0; index < data.Length; index++)
+                {
+                    EnsureReceivePrefix();
+                    if (_receiveLineHasPayload)
+                    {
+                        AppendReceiveText(" ", Theme.Text);
+                    }
+                    AppendReceiveText(data[index].ToString("X2"), Theme.Text);
+                    _receiveLineHasPayload = true;
+                }
+            }
+            else
+            {
+                for (int index = 0; index < data.Length; index++)
+                {
+                    byte value = data[index];
+                    if (value == 0x0D)
+                    {
+                        _rxPendingCr = true;
+                        continue;
+                    }
+                    if (value == 0x0A)
+                    {
+                        _rxPendingCr = false;
+                        if (!_receiveAtLineStart)
+                        {
+                            EndReceiveLine();
+                        }
+                        continue;
+                    }
+                    if (_rxPendingCr)
+                    {
+                        _rxPendingCr = false;
+                        if (!_receiveAtLineStart)
+                        {
+                            EndReceiveLine();
+                        }
+                    }
+
+                    EnsureReceivePrefix();
+                    string text = (value >= 0x20 && value <= 0x7E)
+                        ? ((char)value).ToString()
+                        : ".";
+                    AppendReceiveText(text, Theme.Text);
+                    _receiveLineHasPayload = true;
+                }
+            }
+
+            ScrollReceiveToEnd();
+        }
+
+        private void EnsureReceivePrefix()
+        {
+            if (!_receiveAtLineStart)
+            {
+                return;
+            }
+            if (_timestampCheck.Checked)
+            {
+                AppendReceiveText("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] ", Theme.TextMuted);
+            }
+            AppendReceiveText("RX ", Theme.Green);
+            _receiveAtLineStart = false;
+            _receiveLineHasPayload = false;
+        }
+
+        private void EndReceiveLine()
+        {
+            AppendReceiveText(Environment.NewLine, Theme.Text);
+            _receiveAtLineStart = true;
+            _receiveLineHasPayload = false;
+        }
+
+        private void AppendReceiveText(string text, Color color)
+        {
+            _receiveBox.SelectionStart = _receiveBox.TextLength;
+            _receiveBox.SelectionLength = 0;
+            _receiveBox.SelectionColor = color;
+            _receiveBox.AppendText(text);
+        }
+
+        private void ScrollReceiveToEnd()
+        {
+            if (_receiveBox == null || _receiveBox.IsDisposed)
+            {
+                return;
+            }
             if (_autoScrollCheck.Checked)
             {
                 _receiveBox.SelectionStart = _receiveBox.TextLength;
+                _receiveBox.SelectionLength = 0;
                 _receiveBox.ScrollToCaret();
             }
+        }
+
+        private void TrimReceiveBoxIfNeeded()
+        {
+            if (_receiveBox != null && !_receiveBox.IsDisposed
+                && _receiveBox.Lines.Length > MaxReceiveLines)
+            {
+                _receiveBox.Clear();
+                ResetReceiveState();
+            }
+        }
+
+        private void ClearReceiveLog()
+        {
+            if (_receiveBox != null && !_receiveBox.IsDisposed)
+            {
+                _receiveBox.Clear();
+            }
+            ResetReceiveState();
+        }
+
+        private void ResetReceiveState()
+        {
+            _receiveAtLineStart = true;
+            _receiveLineHasPayload = false;
+            _rxPendingCr = false;
         }
 
         private static string FormatHex(byte[] data)
@@ -964,24 +1159,6 @@ namespace Mfb.Gui.Pages
                     builder.Append(' ');
                 }
                 builder.Append(data[index].ToString("X2"));
-            }
-            return builder.ToString();
-        }
-
-        private static string FormatAscii(byte[] data)
-        {
-            StringBuilder builder = new StringBuilder(data.Length);
-            for (int index = 0; index < data.Length; index++)
-            {
-                byte value = data[index];
-                if (value >= 0x20 && value <= 0x7E)
-                {
-                    builder.Append((char)value);
-                }
-                else
-                {
-                    builder.Append('.');
-                }
             }
             return builder.ToString();
         }

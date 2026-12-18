@@ -215,6 +215,22 @@ namespace Mfb.Gui.Services
         }
 
         /// <summary>
+        /// 运行中应用新的串口参数：关闭并按新参数重新打开当前端口，
+        /// 让 Windows 重新下发 CDC SET_LINE_CODING。
+        /// 失败时抛出异常，由调用方提示。
+        /// </summary>
+        public void ApplySettings(int baudRate, int dataBits, Parity parity, StopBits stopBits)
+        {
+            if (!IsOpen)
+            {
+                return;
+            }
+            string portName = PortName;
+            Close();
+            Open(portName, baudRate, dataBits, parity, stopBits);
+        }
+
+        /// <summary>
         /// 关闭串口。
         /// </summary>
         public void Close()
