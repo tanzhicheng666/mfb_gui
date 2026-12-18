@@ -28,6 +28,13 @@ namespace Mfb.Gui.Common
         public static readonly Color TextDim = Color.FromArgb(0x8D, 0x93, 0x9C);
         public static readonly Color TextMuted = Color.FromArgb(0x6A, 0x6D, 0x73);
 
+        // ---- 调试面板（较亮的蓝灰表面，避免整页过暗）----
+        public static readonly Color Surface = Color.FromArgb(0x29, 0x30, 0x3B);
+        public static readonly Color SurfaceAlt = Color.FromArgb(0x34, 0x3D, 0x4A);
+        public static readonly Color SurfaceBorder = Color.FromArgb(0x47, 0x52, 0x62);
+        public static readonly Color SurfaceText = Color.FromArgb(0xEC, 0xF1, 0xF8);
+        public static readonly Color SurfaceTextDim = Color.FromArgb(0xB8, 0xC2, 0xD0);
+
         // ---- 状态色 ----
         public static readonly Color Accent = Color.FromArgb(0x39, 0x98, 0xE0);
         public static readonly Color AccentHover = Color.FromArgb(0x4A, 0xA6, 0xEA);

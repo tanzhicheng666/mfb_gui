@@ -208,13 +208,13 @@ namespace Mfb.Gui.Pages
             uartTile.Margin = new Padding(0, 6, 10, 8);
             tiles.Controls.Add(uartTile, 0, 0);
 
-            CardPanel i2cTile = CreateModuleTile("I2C 调试",
+            CardPanel i2cTile = CreateModuleTile("USB-I2C",
                 "上位机切换主/从、总线扫描、读写与从机数据监视",
                 "PB6 SCL · PB7 SDA", "可用", Theme.Green);
             i2cTile.Margin = new Padding(0, 6, 0, 8);
             tiles.Controls.Add(i2cTile, 1, 0);
 
-            CardPanel spiTile = CreateModuleTile("SPI 调试",
+            CardPanel spiTile = CreateModuleTile("USB-SPI",
                 "固件已可切换模式；上位机页面与命令协议待实现",
                 "PB12 CS · PB13 SCK · PB14 MISO · PB15 MOSI", "模式已通", Theme.Yellow);
             spiTile.Margin = new Padding(0, 6, 10, 8);

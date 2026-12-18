@@ -302,22 +302,23 @@ namespace Mfb.Gui.Services
         }
 
         /// <summary>
-        /// 主机写后读（写 1/2 字节时固件使用 repeated start）。
+        /// 主机写后读：先写 1~2 字节寄存器地址（repeated start），再读 readLength 字节。
+        /// 16 位寄存器地址高字节在前。
         /// </summary>
-        public byte I2cMasterWriteRead(byte addr7, byte[] writeData, byte readLength,
+        public byte I2cMasterWriteRead(byte addr7, byte[] regAddr, byte readLength,
             out byte[] data)
         {
             data = null;
-            if (writeData == null || writeData.Length == 0 || writeData.Length > 64 ||
+            if (regAddr == null || regAddr.Length == 0 || regAddr.Length > 2 ||
                 readLength == 0 || readLength > 64)
             {
                 return MfbProtocol.StatusInvalidParam;
             }
-            byte[] payload = new byte[3 + writeData.Length];
+            byte[] payload = new byte[3 + regAddr.Length];
             payload[0] = addr7;
-            payload[1] = (byte)writeData.Length;
+            payload[1] = (byte)regAddr.Length;
             payload[2] = readLength;
-            Array.Copy(writeData, 0, payload, 3, writeData.Length);
+            Array.Copy(regAddr, 0, payload, 3, regAddr.Length);
             byte[] resp = SendCommand(MfbProtocol.CmdI2cMasterWriteRead, payload, 600);
             byte status = GetStatus(resp);
             if (status != MfbProtocol.StatusOk || resp.Length < 1 + readLength)

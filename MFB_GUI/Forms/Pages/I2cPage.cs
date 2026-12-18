@@ -13,7 +13,7 @@ using Mfb.Gui.Services;
 namespace Mfb.Gui.Pages
 {
     /// <summary>
-    /// I2C 调试页：支持上位机运行时切换主机 / 从机模式。
+    /// USB-I2C 页：支持上位机运行时切换主机 / 从机模式。
     /// 主机模式：总线扫描、写、读、写后读、事务记录；
     /// 从机模式：地址设置、接收数据显示、应答数据下发、事件记录。
     /// </summary>
@@ -26,6 +26,7 @@ namespace Mfb.Gui.Pages
         private FlatButton _masterRoleButton;
         private FlatButton _slaveRoleButton;
         private ComboBox _speedCombo;
+        private Label _ownAddrLabel;
         private TextBox _ownAddrBox;
         private FlatButton _applyConfigButton;
 
@@ -36,6 +37,7 @@ namespace Mfb.Gui.Pages
         private FlatButton _scanButton;
         private FlowLayoutPanel _scanResultsPanel;
         private TextBox _targetAddrBox;
+        private TextBox _regAddrBox;
         private TextBox _writeDataBox;
         private TextBox _readLenBox;
         private TextBox _resultBox;
@@ -53,10 +55,22 @@ namespace Mfb.Gui.Pages
         private FlatButton _slaveRxClearButton;
         private RichTextBox _eventLogBox;
 
+        private const int SlaveTxnFlushMs = 40;
+
+        private readonly Timer _slaveTxnTimer;
+
         private byte _role = MfbProtocol.I2cRoleMaster;
         private int _slaveRxTotal;
         private int _slaveLastRxLen;
         private int _slaveTxLen;
+
+        // 从机事务聚合：ADDR_WRITE/RX_DONE/ADDR_READ/TX_DONE 合成一条记录
+        private bool _slaveTxnPending;
+        private bool _slaveTxnCombined;
+        private byte _slaveTxnAddr;
+        private int _slaveTxnWriteMs;
+        private DateTime _slaveTxnStart;
+        private byte[] _slaveTxnWriteData;
 
         public I2cPage(MfbClient mfb)
         {
@@ -65,6 +79,10 @@ namespace Mfb.Gui.Pages
             BackColor = Theme.Background;
             Dock = DockStyle.Fill;
             Padding = new Padding(22, 18, 22, 16);
+
+            _slaveTxnTimer = new Timer();
+            _slaveTxnTimer.Interval = SlaveTxnFlushMs;
+            _slaveTxnTimer.Tick += OnSlaveTxnTimerTick;
 
             BuildLayout();
 
@@ -78,6 +96,8 @@ namespace Mfb.Gui.Pages
         {
             if (disposing)
             {
+                _slaveTxnTimer.Stop();
+                _slaveTxnTimer.Dispose();
                 _mfb.InfoChanged -= OnMfbInfoChanged;
                 _mfb.I2cEventReceived -= OnI2cEventReceived;
             }
@@ -131,12 +151,12 @@ namespace Mfb.Gui.Pages
             header.Margin = new Padding(0);
             _headerPanel = header;
 
-            Label title = CreateLabel("I2C 调试器", Theme.TitleFont, Theme.TextBright, Theme.Background);
+            Label title = CreateLabel("USB-I2C", Theme.TitleFont, Theme.SurfaceText, Theme.Background);
             title.Location = new Point(0, 0);
 
             Label subtitle = CreateLabel(
                 "USB ↔ I2C1 · PB6 (SCL) / PB7 (SDA) · 板载 4.7 kΩ 上拉 · 100 / 400 kHz",
-                Theme.MonoSmallFont, Theme.TextMuted, Theme.Background);
+                Theme.MonoSmallFont, Theme.SurfaceTextDim, Theme.Background);
             subtitle.Location = new Point(0, 30);
 
             header.Controls.Add(title);
@@ -161,14 +181,13 @@ namespace Mfb.Gui.Pages
 
         private CardPanel CreateConfigBar()
         {
-            CardPanel card = new CardPanel();
+            CardPanel card = CreateSurfaceCard();
             card.Dock = DockStyle.Fill;
             card.Margin = new Padding(0, 2, 0, 10);
-            card.BackColor = Theme.Background;
 
             FlowLayoutPanel flow = new FlowLayoutPanel();
             flow.Dock = DockStyle.Fill;
-            flow.BackColor = Theme.Panel;
+            flow.BackColor = Theme.Surface;
             flow.FlowDirection = FlowDirection.LeftToRight;
             flow.WrapContents = false;
             flow.Padding = new Padding(14, 9, 14, 6);
@@ -200,8 +219,8 @@ namespace Mfb.Gui.Pages
             _speedCombo = new ComboBox();
             _speedCombo.DropDownStyle = ComboBoxStyle.DropDownList;
             _speedCombo.FlatStyle = FlatStyle.Flat;
-            _speedCombo.BackColor = Theme.Input;
-            _speedCombo.ForeColor = Theme.Text;
+            _speedCombo.BackColor = Theme.SurfaceAlt;
+            _speedCombo.ForeColor = Theme.SurfaceText;
             _speedCombo.Font = Theme.BaseFont;
             _speedCombo.Width = 96;
             _speedCombo.Margin = new Padding(0, 0, 14, 0);
@@ -209,7 +228,8 @@ namespace Mfb.Gui.Pages
             _speedCombo.SelectedIndex = 1;
             flow.Controls.Add(_speedCombo);
 
-            flow.Controls.Add(CreateFieldLabel("本机地址"));
+            _ownAddrLabel = CreateFieldLabel("本机地址");
+            flow.Controls.Add(_ownAddrLabel);
             _ownAddrBox = CreateInputBox("0x30", 64);
             _ownAddrBox.Margin = new Padding(0, 0, 10, 0);
             flow.Controls.Add(_ownAddrBox);
@@ -245,8 +265,8 @@ namespace Mfb.Gui.Pages
             left.ColumnCount = 1;
             left.RowCount = 2;
             left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            left.RowStyles.Add(new RowStyle(SizeType.Percent, 27F));
-            left.RowStyles.Add(new RowStyle(SizeType.Percent, 73F));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 31F));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 69F));
             left.Controls.Add(CreateScanCard(), 0, 0);
             left.Controls.Add(CreateTransactionCard(), 0, 1);
             panel.Controls.Add(left, 0, 0);
@@ -261,7 +281,7 @@ namespace Mfb.Gui.Pages
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 27F));
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 73F));
             right.Controls.Add(CreateStateCard(), 0, 0);
-            right.Controls.Add(CreateLogCard("事务记录", out _txnLogBox), 0, 1);
+            right.Controls.Add(CreateLogCard("事务记录", out _txnLogBox, Theme.Accent), 0, 1);
             panel.Controls.Add(right, 1, 0);
 
             return panel;
@@ -269,22 +289,12 @@ namespace Mfb.Gui.Pages
 
         private CardPanel CreateScanCard()
         {
-            CardPanel card = new CardPanel();
-            card.Dock = DockStyle.Fill;
+            CardPanel card = CreateSurfaceCard();
             card.Margin = new Padding(0, 0, 0, 12);
             card.Padding = new Padding(14, 10, 14, 10);
-            card.BackColor = Theme.Background;
 
-            Panel header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = 28;
-            header.BackColor = Theme.Panel;
-
-            Label title = CreateLabel("总线扫描  (0x08 - 0x77)", Theme.BaseFontBold,
-                Theme.TextBright, Theme.Panel);
-            title.Dock = DockStyle.Fill;
-            title.TextAlign = ContentAlignment.MiddleLeft;
-            header.Controls.Add(title);
+            Label title;
+            Panel header = CreateCardTitleBar("总线扫描  (0x08 - 0x77)", Theme.Accent, out title);
 
             _scanButton = new FlatButton();
             _scanButton.Text = "扫描总线";
@@ -298,13 +308,14 @@ namespace Mfb.Gui.Pages
 
             _scanResultsPanel = new FlowLayoutPanel();
             _scanResultsPanel.Dock = DockStyle.Fill;
-            _scanResultsPanel.BackColor = Theme.Panel;
+            _scanResultsPanel.BackColor = Theme.Surface;
             _scanResultsPanel.FlowDirection = FlowDirection.LeftToRight;
             _scanResultsPanel.WrapContents = true;
+            _scanResultsPanel.AutoScroll = true;
             _scanResultsPanel.Padding = new Padding(0, 6, 0, 0);
 
             Label hint = CreateLabel("点击扫描总线查找设备", Theme.SmallFont,
-                Theme.TextMuted, Theme.Panel);
+                Theme.SurfaceTextDim, Theme.Surface);
             hint.Margin = new Padding(0, 2, 0, 0);
             _scanResultsPanel.Controls.Add(hint);
 
@@ -315,55 +326,66 @@ namespace Mfb.Gui.Pages
 
         private CardPanel CreateTransactionCard()
         {
-            CardPanel card = new CardPanel();
-            card.Dock = DockStyle.Fill;
+            CardPanel card = CreateSurfaceCard();
             card.Margin = new Padding(0);
             card.Padding = new Padding(14, 10, 14, 12);
-            card.BackColor = Theme.Background;
 
             TableLayoutPanel body = new TableLayoutPanel();
             body.Dock = DockStyle.Fill;
-            body.BackColor = Theme.Panel;
+            body.BackColor = Theme.Surface;
             body.ColumnCount = 1;
-            body.RowCount = 4;
+            body.RowCount = 5;
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 24F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             card.Controls.Add(body);
 
-            Label title = CreateLabel("读写事务", Theme.BaseFontBold, Theme.TextBright, Theme.Panel);
-            title.Dock = DockStyle.Fill;
-            title.TextAlign = ContentAlignment.MiddleLeft;
-            body.Controls.Add(title, 0, 0);
+            Label title;
+            Panel header = CreateCardTitleBar("读写事务", Theme.Accent, out title);
+            body.Controls.Add(header, 0, 0);
 
             FlowLayoutPanel fields = new FlowLayoutPanel();
             fields.Dock = DockStyle.Fill;
-            fields.BackColor = Theme.Panel;
+            fields.BackColor = Theme.Surface;
             fields.FlowDirection = FlowDirection.LeftToRight;
             fields.WrapContents = false;
-            fields.Padding = new Padding(0, 2, 0, 0);
+            fields.Padding = new Padding(0, 4, 0, 0);
             body.Controls.Add(fields, 0, 1);
 
             fields.Controls.Add(CreateFieldLabel("目标地址"));
             _targetAddrBox = CreateInputBox("0x50", 64);
             fields.Controls.Add(_targetAddrBox);
-            fields.Controls.Add(CreateFieldLabel("写入数据(HEX)"));
-            _writeDataBox = CreateInputBox("00", 180);
-            fields.Controls.Add(_writeDataBox);
+            fields.Controls.Add(CreateFieldLabel("寄存器地址(HEX)"));
+            _regAddrBox = CreateInputBox("00", 96);
+            fields.Controls.Add(_regAddrBox);
             fields.Controls.Add(CreateFieldLabel("读长度"));
             _readLenBox = CreateInputBox("1", 44);
             _readLenBox.Margin = new Padding(0, 0, 0, 0);
             fields.Controls.Add(_readLenBox);
 
+            FlowLayoutPanel writeFields = new FlowLayoutPanel();
+            writeFields.Dock = DockStyle.Fill;
+            writeFields.BackColor = Theme.Surface;
+            writeFields.FlowDirection = FlowDirection.LeftToRight;
+            writeFields.WrapContents = false;
+            writeFields.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(writeFields, 0, 2);
+
+            writeFields.Controls.Add(CreateFieldLabel("写入数据(HEX)"));
+            _writeDataBox = CreateInputBox("00", 220);
+            _writeDataBox.Margin = new Padding(0, 3, 0, 0);
+            writeFields.Controls.Add(_writeDataBox);
+
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.Dock = DockStyle.Fill;
-            buttons.BackColor = Theme.Panel;
+            buttons.BackColor = Theme.Surface;
             buttons.FlowDirection = FlowDirection.LeftToRight;
             buttons.WrapContents = false;
-            buttons.Padding = new Padding(0, 2, 0, 0);
-            body.Controls.Add(buttons, 0, 2);
+            buttons.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(buttons, 0, 3);
 
             _writeButton = new FlatButton();
             _writeButton.Text = "写";
@@ -389,17 +411,17 @@ namespace Mfb.Gui.Pages
 
             Panel resultWrapper = new Panel();
             resultWrapper.Dock = DockStyle.Fill;
-            resultWrapper.BackColor = Theme.Input;
+            resultWrapper.BackColor = Theme.SurfaceAlt;
             resultWrapper.Margin = new Padding(0, 4, 0, 0);
             resultWrapper.Padding = new Padding(8, 6, 8, 6);
-            body.Controls.Add(resultWrapper, 0, 3);
+            body.Controls.Add(resultWrapper, 0, 4);
             _resultBox = new TextBox();
             _resultBox.Dock = DockStyle.Fill;
             _resultBox.Multiline = true;
             _resultBox.ReadOnly = true;
             _resultBox.BorderStyle = BorderStyle.None;
-            _resultBox.BackColor = Theme.Input;
-            _resultBox.ForeColor = Theme.Text;
+            _resultBox.BackColor = Theme.SurfaceAlt;
+            _resultBox.ForeColor = Theme.SurfaceText;
             _resultBox.Font = Theme.MonoFont;
             _resultBox.ScrollBars = ScrollBars.Vertical;
             resultWrapper.Controls.Add(_resultBox);
@@ -409,66 +431,50 @@ namespace Mfb.Gui.Pages
 
         private CardPanel CreateStateCard()
         {
-            CardPanel card = new CardPanel();
-            card.Dock = DockStyle.Fill;
+            CardPanel card = CreateSurfaceCard();
             card.Margin = new Padding(0, 0, 0, 12);
             card.Padding = new Padding(14, 10, 14, 10);
-            card.BackColor = Theme.Background;
 
-            Label title = CreateLabel("I2C 状态", Theme.BaseFontBold, Theme.TextBright, Theme.Panel);
-            title.Dock = DockStyle.Top;
-            title.Height = 24;
-            title.TextAlign = ContentAlignment.MiddleLeft;
+            Label title;
+            Panel header = CreateCardTitleBar("I2C 状态", Theme.Accent, out title);
 
-            _stateLabel = CreateLabel("", Theme.MonoSmallFont, Theme.TextDim, Theme.Panel);
+            _stateLabel = CreateLabel("", Theme.BaseFont, Theme.SurfaceText, Theme.Surface);
             _stateLabel.Dock = DockStyle.Fill;
             _stateLabel.AutoSize = false;
+            _stateLabel.Padding = new Padding(9, 8, 0, 0);
 
             card.Controls.Add(_stateLabel);
-            card.Controls.Add(title);
+            card.Controls.Add(header);
             return card;
         }
 
         private CardPanel CreateSlavePanel_StatusCard()
         {
-            CardPanel card = new CardPanel();
-            card.Dock = DockStyle.Fill;
+            CardPanel card = CreateSurfaceCard();
             card.Margin = new Padding(0, 0, 0, 12);
             card.Padding = new Padding(14, 10, 14, 10);
-            card.BackColor = Theme.Background;
 
-            Label title = CreateLabel("从机状态", Theme.BaseFontBold, Theme.TextBright, Theme.Panel);
-            title.Dock = DockStyle.Top;
-            title.Height = 24;
-            title.TextAlign = ContentAlignment.MiddleLeft;
+            Label title;
+            Panel header = CreateCardTitleBar("从机状态", Theme.Green, out title);
 
-            _slaveStatusLabel = CreateLabel("", Theme.MonoSmallFont, Theme.TextDim, Theme.Panel);
+            _slaveStatusLabel = CreateLabel("", Theme.BaseFont, Theme.SurfaceText, Theme.Surface);
             _slaveStatusLabel.Dock = DockStyle.Fill;
             _slaveStatusLabel.AutoSize = false;
+            _slaveStatusLabel.Padding = new Padding(9, 8, 0, 0);
 
             card.Controls.Add(_slaveStatusLabel);
-            card.Controls.Add(title);
+            card.Controls.Add(header);
             return card;
         }
 
         private CardPanel CreateSlaveRxCard()
         {
-            CardPanel card = new CardPanel();
-            card.Dock = DockStyle.Fill;
+            CardPanel card = CreateSurfaceCard();
             card.Margin = new Padding(0, 0, 0, 12);
             card.Padding = new Padding(14, 10, 14, 12);
-            card.BackColor = Theme.Background;
 
-            Panel header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = 28;
-            header.BackColor = Theme.Panel;
-
-            Label title = CreateLabel("接收数据（主机写入）", Theme.BaseFontBold,
-                Theme.TextBright, Theme.Panel);
-            title.Dock = DockStyle.Fill;
-            title.TextAlign = ContentAlignment.MiddleLeft;
-            header.Controls.Add(title);
+            Label title;
+            Panel header = CreateCardTitleBar("接收数据（主机写入）", Theme.Green, out title);
 
             _slaveRxClearButton = new FlatButton();
             _slaveRxClearButton.Text = "清空";
@@ -482,21 +488,21 @@ namespace Mfb.Gui.Pages
 
             Panel wrapper = new Panel();
             wrapper.Dock = DockStyle.Fill;
-            wrapper.BackColor = Theme.Input;
+            wrapper.BackColor = Theme.SurfaceAlt;
             wrapper.Margin = new Padding(0, 2, 0, 0);
             wrapper.Padding = new Padding(8, 6, 8, 6);
 
             _slaveRxBox = new RichTextBox();
             _slaveRxBox.Dock = DockStyle.Fill;
-            _slaveRxBox.BackColor = Theme.Input;
-            _slaveRxBox.ForeColor = Theme.Text;
+            _slaveRxBox.BackColor = Theme.SurfaceAlt;
+            _slaveRxBox.ForeColor = Theme.SurfaceText;
             _slaveRxBox.Font = Theme.MonoFont;
             _slaveRxBox.BorderStyle = BorderStyle.None;
             _slaveRxBox.ReadOnly = true;
             _slaveRxBox.DetectUrls = false;
-            _slaveRxBox.WordWrap = false;
+            _slaveRxBox.WordWrap = true;
             _slaveRxBox.HideSelection = false;
-            _slaveRxBox.ScrollBars = RichTextBoxScrollBars.Both;
+            _slaveRxBox.ScrollBars = RichTextBoxScrollBars.Vertical;
             wrapper.Controls.Add(_slaveRxBox);
 
             card.Controls.Add(wrapper);
@@ -506,22 +512,12 @@ namespace Mfb.Gui.Pages
 
         private CardPanel CreateSlaveTxCard()
         {
-            CardPanel card = new CardPanel();
-            card.Dock = DockStyle.Fill;
+            CardPanel card = CreateSurfaceCard();
             card.Margin = new Padding(0);
             card.Padding = new Padding(14, 10, 14, 12);
-            card.BackColor = Theme.Background;
 
-            Panel header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = 28;
-            header.BackColor = Theme.Panel;
-
-            Label title = CreateLabel("应答数据（从机发送，HEX，≤64 字节）", Theme.BaseFontBold,
-                Theme.TextBright, Theme.Panel);
-            title.Dock = DockStyle.Fill;
-            title.TextAlign = ContentAlignment.MiddleLeft;
-            header.Controls.Add(title);
+            Label title;
+            Panel header = CreateCardTitleBar("应答数据（寄存器 0 起，HEX，≤64 字节）", Theme.Green, out title);
 
             _slaveTxButton = new FlatButton();
             _slaveTxButton.Text = "更新应答数据";
@@ -536,7 +532,7 @@ namespace Mfb.Gui.Pages
 
             Panel wrapper = new Panel();
             wrapper.Dock = DockStyle.Fill;
-            wrapper.BackColor = Theme.Input;
+            wrapper.BackColor = Theme.SurfaceAlt;
             wrapper.Margin = new Padding(0, 2, 0, 0);
             wrapper.Padding = new Padding(8, 6, 8, 6);
 
@@ -544,8 +540,8 @@ namespace Mfb.Gui.Pages
             _slaveTxBox.Dock = DockStyle.Fill;
             _slaveTxBox.Multiline = true;
             _slaveTxBox.BorderStyle = BorderStyle.None;
-            _slaveTxBox.BackColor = Theme.Input;
-            _slaveTxBox.ForeColor = Theme.Text;
+            _slaveTxBox.BackColor = Theme.SurfaceAlt;
+            _slaveTxBox.ForeColor = Theme.SurfaceText;
             _slaveTxBox.Font = Theme.MonoFont;
             _slaveTxBox.ScrollBars = ScrollBars.Vertical;
             _slaveTxBox.Text = "01 02 03 04";
@@ -556,35 +552,26 @@ namespace Mfb.Gui.Pages
             return card;
         }
 
-        private CardPanel CreateLogCard(string titleText, out RichTextBox box)
+        private CardPanel CreateLogCard(string titleText, out RichTextBox box, Color accentColor)
         {
-            CardPanel card = new CardPanel();
-            card.Dock = DockStyle.Fill;
+            CardPanel card = CreateSurfaceCard();
             card.Margin = new Padding(0);
             card.Padding = new Padding(14, 10, 14, 12);
-            card.BackColor = Theme.Background;
 
-            Panel header = new Panel();
-            header.Dock = DockStyle.Top;
-            header.Height = 28;
-            header.BackColor = Theme.Panel;
-
-            Label title = CreateLabel(titleText, Theme.BaseFontBold, Theme.TextBright, Theme.Panel);
-            title.Dock = DockStyle.Fill;
-            title.TextAlign = ContentAlignment.MiddleLeft;
-            header.Controls.Add(title);
+            Label title;
+            Panel header = CreateCardTitleBar(titleText, accentColor, out title);
 
             RichTextBox logBox = new RichTextBox();
             logBox.Dock = DockStyle.Fill;
-            logBox.BackColor = Theme.Input;
-            logBox.ForeColor = Theme.Text;
-            logBox.Font = Theme.MonoSmallFont;
+            logBox.BackColor = Theme.SurfaceAlt;
+            logBox.ForeColor = Theme.SurfaceText;
+            logBox.Font = Theme.MonoFont;
             logBox.BorderStyle = BorderStyle.None;
             logBox.ReadOnly = true;
             logBox.DetectUrls = false;
-            logBox.WordWrap = false;
+            logBox.WordWrap = true;
             logBox.HideSelection = false;
-            logBox.ScrollBars = RichTextBoxScrollBars.Both;
+            logBox.ScrollBars = RichTextBoxScrollBars.Vertical;
             box = logBox;
 
             FlatButton clearButton = new FlatButton();
@@ -596,7 +583,7 @@ namespace Mfb.Gui.Pages
 
             Panel wrapper = new Panel();
             wrapper.Dock = DockStyle.Fill;
-            wrapper.BackColor = Theme.Input;
+            wrapper.BackColor = Theme.SurfaceAlt;
             wrapper.Margin = new Padding(0, 2, 0, 0);
             wrapper.Padding = new Padding(8, 6, 8, 6);
             wrapper.Controls.Add(logBox);
@@ -604,6 +591,43 @@ namespace Mfb.Gui.Pages
             card.Controls.Add(wrapper);
             card.Controls.Add(header);
             return card;
+        }
+
+        private static CardPanel CreateSurfaceCard()
+        {
+            CardPanel card = new CardPanel();
+            card.Dock = DockStyle.Fill;
+            card.FillColor = Theme.Surface;
+            card.BorderColor = Theme.SurfaceBorder;
+            card.BackColor = Theme.Background;
+            return card;
+        }
+
+        private static Panel CreateCardTitleBar(string titleText, Color accentColor, out Label titleLabel)
+        {
+            Panel header = new Panel();
+            header.Dock = DockStyle.Top;
+            header.Height = 28;
+            header.BackColor = Theme.Surface;
+            header.Margin = new Padding(0);
+
+            Panel accent = new Panel();
+            accent.BackColor = accentColor;
+            accent.Size = new Size(3, 13);
+            accent.Location = new Point(0, 7);
+            header.Controls.Add(accent);
+
+            Label title = new Label();
+            title.Text = titleText;
+            title.Font = Theme.BaseFontBold;
+            title.ForeColor = Theme.SurfaceText;
+            title.BackColor = Theme.Surface;
+            title.AutoSize = true;
+            title.UseMnemonic = false;
+            title.Location = new Point(9, 4);
+            header.Controls.Add(title);
+            titleLabel = title;
+            return header;
         }
 
         private Panel CreateSlavePanel()
@@ -631,7 +655,7 @@ namespace Mfb.Gui.Pages
             left.Controls.Add(CreateSlaveTxCard(), 0, 2);
             panel.Controls.Add(left, 0, 0);
 
-            panel.Controls.Add(CreateLogCard("事件记录", out _eventLogBox), 1, 0);
+            panel.Controls.Add(CreateLogCard("事务记录", out _eventLogBox, Theme.Green), 1, 0);
             return panel;
         }
 
@@ -652,8 +676,8 @@ namespace Mfb.Gui.Pages
             Label label = new Label();
             label.Text = text;
             label.Font = Theme.SmallFont;
-            label.ForeColor = Theme.TextMuted;
-            label.BackColor = Theme.Panel;
+            label.ForeColor = Theme.SurfaceTextDim;
+            label.BackColor = Theme.Surface;
             label.AutoSize = true;
             label.UseMnemonic = false;
             label.Margin = new Padding(0, 6, 4, 0);
@@ -666,8 +690,8 @@ namespace Mfb.Gui.Pages
             box.Text = text;
             box.Width = width;
             box.Font = Theme.MonoSmallFont;
-            box.BackColor = Theme.Input;
-            box.ForeColor = Theme.Text;
+            box.BackColor = Theme.SurfaceAlt;
+            box.ForeColor = Theme.SurfaceText;
             box.BorderStyle = BorderStyle.FixedSingle;
             box.Margin = new Padding(0, 3, 12, 0);
             return box;
@@ -720,13 +744,20 @@ namespace Mfb.Gui.Pages
             _masterRoleButton.Enabled = i2cMode;
             _slaveRoleButton.Enabled = i2cMode;
             _speedCombo.Enabled = i2cMode;
-            _ownAddrBox.Enabled = i2cMode && (_role == MfbProtocol.I2cRoleSlave);
+            bool showOwnAddr = (_role == MfbProtocol.I2cRoleSlave);
+            _ownAddrLabel.Visible = showOwnAddr;
+            _ownAddrBox.Visible = showOwnAddr;
+            _ownAddrBox.Enabled = i2cMode && showOwnAddr;
             _applyConfigButton.Enabled = i2cMode;
 
             _masterPanel.Visible = (_role == MfbProtocol.I2cRoleMaster);
             _slavePanel.Visible = (_role == MfbProtocol.I2cRoleSlave);
-            _masterPanel.Enabled = i2cMode;
-            _slavePanel.Enabled = i2cMode;
+            _scanButton.Enabled = i2cMode;
+            _writeButton.Enabled = i2cMode;
+            _readButton.Enabled = i2cMode;
+            _writeReadButton.Enabled = i2cMode;
+            _slaveTxButton.Enabled = i2cMode;
+            _slaveRxClearButton.Enabled = i2cMode;
 
             UpdateRoleButtons();
             LayoutHeader();
@@ -787,11 +818,21 @@ namespace Mfb.Gui.Pages
             }
             string roleName = (state.Role == MfbProtocol.I2cRoleMaster) ? "主机 (Master)" : "从机 (Slave)";
             string speedName = (state.SpeedCode == MfbProtocol.I2cSpeed100K) ? "100 kHz" : "400 kHz";
-            _stateLabel.Text = string.Format(
-                "角色: {0}\r\n速率: {1}\r\n本机地址: 0x{2:X2}\r\n监听中: {3}\r\n最近错误: {4}",
-                roleName, speedName, state.OwnAddr7,
-                state.Listening != 0 ? "是" : "否",
-                MfbProtocol.StatusText(state.LastError));
+            if (state.Role == MfbProtocol.I2cRoleMaster)
+            {
+                _stateLabel.Text = string.Format(
+                    "角色: {0}\r\n速率: {1}\r\n最近错误: {2}",
+                    roleName, speedName,
+                    MfbProtocol.StatusText(state.LastError));
+            }
+            else
+            {
+                _stateLabel.Text = string.Format(
+                    "角色: {0}\r\n速率: {1}\r\n本机地址: 0x{2:X2}\r\n监听中: {3}\r\n最近错误: {4}",
+                    roleName, speedName, state.OwnAddr7,
+                    state.Listening != 0 ? "是" : "否",
+                    MfbProtocol.StatusText(state.LastError));
+            }
 
             _slaveStatusLabel.Text = string.Format(
                 "本机地址: 0x{0:X2}  ·  速率: {1}\r\n监听状态: {2}\r\n最近接收: {3} B  ·  累计: {4} B\r\n应答长度: {5} B",
@@ -861,7 +902,7 @@ namespace Mfb.Gui.Pages
             if (status != MfbProtocol.StatusOk || bitmap == null)
             {
                 string message = "扫描失败: " + MfbProtocol.StatusText(status);
-                Label fail = CreateLabel(message, Theme.SmallFont, Theme.Red, Theme.Panel);
+                Label fail = CreateLabel(message, Theme.SmallFont, Theme.Red, Theme.Surface);
                 fail.Margin = new Padding(0, 2, 0, 0);
                 _scanResultsPanel.Controls.Add(fail);
                 AppendTxn("SCAN", "--", "--", message);
@@ -881,12 +922,18 @@ namespace Mfb.Gui.Pages
             if (found.Count == 0)
             {
                 Label none = CreateLabel("总线上未发现设备（0x08 - 0x77）",
-                    Theme.SmallFont, Theme.TextMuted, Theme.Panel);
+                    Theme.SmallFont, Theme.SurfaceTextDim, Theme.Surface);
                 none.Margin = new Padding(0, 2, 0, 0);
                 _scanResultsPanel.Controls.Add(none);
             }
             else
             {
+                float scale = UiUtils.GetScale(this);
+                Label count = CreateLabel(string.Format("发现 {0} 个设备:", found.Count),
+                    Theme.SmallFont, Theme.SurfaceText, Theme.Surface);
+                count.Margin = new Padding(0, 2, 8, 0);
+                _scanResultsPanel.Controls.Add(count);
+
                 for (int index = 0; index < found.Count; index++)
                 {
                     int addressValue = found[index];
@@ -894,8 +941,9 @@ namespace Mfb.Gui.Pages
                     chip.Text = "0x" + addressValue.ToString("X2");
                     chip.ButtonStyle = FlatButtonStyle.Ghost;
                     chip.Font = Theme.MonoSmallFont;
-                    chip.Size = new Size(58, 24);
-                    chip.Margin = new Padding(0, 0, 6, 6);
+                    /* 扫描结果按钮是运行时创建的，不会被 PerformAutoScale 缩放 */
+                    chip.Size = new Size((int)(64F * scale), (int)(24F * scale));
+                    chip.Margin = new Padding(0, 0, (int)(6F * scale), (int)(6F * scale));
                     chip.Click += delegate
                     {
                         _targetAddrBox.Text = "0x" + addressValue.ToString("X2");
@@ -903,6 +951,7 @@ namespace Mfb.Gui.Pages
                     _scanResultsPanel.Controls.Add(chip);
                 }
             }
+            _scanResultsPanel.AutoScrollPosition = new Point(0, 0);
 
             StringBuilder builder = new StringBuilder();
             for (int index = 0; index < found.Count; index++)
@@ -997,35 +1046,42 @@ namespace Mfb.Gui.Pages
                 return;
             }
             byte addr;
-            byte[] writeData;
+            byte[] regAddr;
             string error;
             int length;
             if (!ParseAddr7(_targetAddrBox.Text, out addr, out error) ||
-                !ParseHexBytes(_writeDataBox.Text, out writeData, out error) ||
+                !ParseHexBytes(_regAddrBox.Text, out regAddr, out error) ||
                 !ParseLength(_readLenBox.Text, out length, out error))
             {
                 SetResult("输入错误: " + error);
                 AppendTxn("WR_READ", "--", "--", "输入错误: " + error);
                 return;
             }
+            if (regAddr.Length > 2)
+            {
+                error = "寄存器地址只能是 1~2 字节（8 位如 00，16 位如 00 01，高字节在前）";
+                SetResult("输入错误: " + error);
+                AppendTxn("WR_READ", "--", HexString(regAddr), "输入错误: " + error);
+                return;
+            }
 
             Stopwatch watch = Stopwatch.StartNew();
             byte[] data;
-            byte status = _mfb.I2cMasterWriteRead(addr, writeData, (byte)length, out data);
+            byte status = _mfb.I2cMasterWriteRead(addr, regAddr, (byte)length, out data);
             watch.Stop();
             string addrText = "0x" + addr.ToString("X2");
-            string dataText = HexString(writeData);
+            string regText = HexString(regAddr);
             if (status == MfbProtocol.StatusOk && data != null)
             {
                 SetResult(FormatResult(data) + "\r\n耗时 " + watch.ElapsedMilliseconds + " ms");
-                AppendTxn("WR_READ", addrText, dataText + " -> " + length + " B",
+                AppendTxn("WR_READ", addrText, "reg " + regText + " -> " + length + " B",
                     HexString(data));
             }
             else
             {
                 string reason = MfbProtocol.StatusText(status);
                 SetResult("写后读失败: " + reason);
-                AppendTxn("WR_READ", addrText, dataText, "FAIL: " + reason);
+                AppendTxn("WR_READ", addrText, "reg " + regText, "FAIL: " + reason);
             }
         }
 
@@ -1091,11 +1147,36 @@ namespace Mfb.Gui.Pages
             switch (i2cEvent.EventType)
             {
                 case MfbProtocol.I2cEventAddrWrite:
-                    AppendEventLine("ADDR+W " + addrText);
+                    FlushSlaveWriteTxn();
+                    _slaveTxnPending = true;
+                    _slaveTxnCombined = false;
+                    _slaveTxnAddr = i2cEvent.Address;
+                    _slaveTxnStart = DateTime.Now;
+                    _slaveTxnWriteMs = 0;
+                    _slaveTxnWriteData = null;
                     break;
+
                 case MfbProtocol.I2cEventAddrRead:
-                    AppendEventLine("ADDR+R " + addrText);
+                    if (!_slaveTxnPending)
+                    {
+                        ResetSlaveTxn();
+                        _slaveTxnPending = true;
+                        _slaveTxnCombined = false;
+                        _slaveTxnAddr = i2cEvent.Address;
+                        _slaveTxnStart = DateTime.Now;
+                        _slaveTxnWriteData = null;
+                    }
+                    else
+                    {
+                        /* 紧跟写阶段之后的 repeated start：写后读 */
+                        _slaveTxnTimer.Stop();
+                        if (_slaveTxnWriteData != null && _slaveTxnWriteData.Length > 0)
+                        {
+                            _slaveTxnCombined = true;
+                        }
+                    }
                     break;
+
                 case MfbProtocol.I2cEventRxDone:
                     {
                         byte[] data = i2cEvent.Data ?? new byte[0];
@@ -1107,20 +1188,83 @@ namespace Mfb.Gui.Pages
                         _slaveRxBox.AppendText(line + Environment.NewLine);
                         _slaveRxBox.SelectionStart = _slaveRxBox.TextLength;
                         _slaveRxBox.ScrollToCaret();
-                        AppendEventLine("RX_DONE " + data.Length + " B: " + HexString(data));
+
+                        if (!_slaveTxnPending)
+                        {
+                            _slaveTxnPending = true;
+                            _slaveTxnCombined = false;
+                            _slaveTxnAddr = i2cEvent.Address;
+                            _slaveTxnStart = DateTime.Now;
+                        }
+                        _slaveTxnWriteData = data;
+                        if (!_slaveTxnCombined)
+                        {
+                            _slaveTxnWriteMs = (int)(DateTime.Now - _slaveTxnStart).TotalMilliseconds;
+                            _slaveTxnTimer.Stop();
+                            _slaveTxnTimer.Start();
+                        }
                         RefreshSlaveStatusOnly();
                     }
                     break;
+
                 case MfbProtocol.I2cEventTxDone:
-                    AppendEventLine("TX_DONE (" + _slaveTxLen + " B)");
+                    {
+                        byte[] data = i2cEvent.Data ?? new byte[0];
+                        if (_slaveTxnPending && _slaveTxnCombined &&
+                            _slaveTxnWriteData != null)
+                        {
+                            AppendTxnLine(_eventLogBox, "WR_READ",
+                                "0x" + _slaveTxnAddr.ToString("X2"),
+                                "reg " + HexString(_slaveTxnWriteData) +
+                                " -> " + data.Length + " B",
+                                HexString(data));
+                        }
+                        else
+                        {
+                            AppendTxnLine(_eventLogBox, "READ",
+                                "0x" + i2cEvent.Address.ToString("X2"),
+                                data.Length + " B", HexString(data));
+                        }
+                        ResetSlaveTxn();
+                    }
                     break;
+
                 case MfbProtocol.I2cEventError:
+                    FlushSlaveWriteTxn();
                     AppendEventLine("ERROR 总线错误");
                     break;
+
                 default:
                     AppendEventLine("EVENT " + i2cEvent.EventType.ToString());
                     break;
             }
+        }
+
+        private void OnSlaveTxnTimerTick(object sender, EventArgs e)
+        {
+            FlushSlaveWriteTxn();
+        }
+
+        private void FlushSlaveWriteTxn()
+        {
+            if (_slaveTxnPending && !_slaveTxnCombined &&
+                _slaveTxnWriteData != null)
+            {
+                AppendTxnLine(_eventLogBox, "WRITE",
+                    "0x" + _slaveTxnAddr.ToString("X2"),
+                    HexString(_slaveTxnWriteData),
+                    string.Format("ACK ({0} ms)", _slaveTxnWriteMs));
+            }
+            ResetSlaveTxn();
+        }
+
+        private void ResetSlaveTxn()
+        {
+            _slaveTxnTimer.Stop();
+            _slaveTxnPending = false;
+            _slaveTxnCombined = false;
+            _slaveTxnWriteData = null;
+            _slaveTxnWriteMs = 0;
         }
 
         private void RefreshSlaveStatusOnly()
@@ -1140,12 +1284,18 @@ namespace Mfb.Gui.Pages
 
         private void AppendTxn(string operation, string address, string data, string result)
         {
+            AppendTxnLine(_txnLogBox, operation, address, data, result);
+        }
+
+        private static void AppendTxnLine(RichTextBox box, string operation,
+            string address, string data, string result)
+        {
             string line = string.Format("[{0}] {1,-7} {2,-8} {3} -> {4}{5}",
                 DateTime.Now.ToString("HH:mm:ss.fff"), operation, address, data, result,
                 Environment.NewLine);
-            _txnLogBox.AppendText(line);
-            _txnLogBox.SelectionStart = _txnLogBox.TextLength;
-            _txnLogBox.ScrollToCaret();
+            box.AppendText(line);
+            box.SelectionStart = box.TextLength;
+            box.ScrollToCaret();
         }
 
         private void AppendEventLine(string text)

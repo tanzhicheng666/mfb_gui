@@ -88,6 +88,7 @@ namespace Mfb.Gui.Pages
             BuildLayout();
 
             _mfb.UartDataReceived += OnDataReceived;
+            _mfb.InfoChanged += OnMfbInfoChanged;
             _uart.StatusChanged += OnServiceStatusChanged;
             _uart.ErrorOccurred += OnServiceErrorOccurred;
 
@@ -95,13 +96,19 @@ namespace Mfb.Gui.Pages
         }
 
         /// <summary>
-        /// 按当前参数栏配置打开指定串口，失败时在接收区打印原因并返回 false。
+        /// 按当前参数栏配置打开指定串口。失败时返回 false，并通过
+        /// errorTitle（短状态标签）和 errorDetail（完整提示）告知原因。
         /// </summary>
-        public bool OpenPort(string portName)
+        public bool OpenPort(string portName, out string errorTitle, out string errorDetail)
         {
+            errorTitle = string.Empty;
+            errorDetail = string.Empty;
+
             if (string.IsNullOrEmpty(portName))
             {
-                AppendSystemLine("未选择串口设备，请先刷新设备列表", Theme.Yellow);
+                errorTitle = "未选择设备";
+                errorDetail = "未选择串口设备，请先刷新设备列表后再试。";
+                AppendSystemLine(errorDetail, Theme.Yellow);
                 return false;
             }
 
@@ -112,6 +119,8 @@ namespace Mfb.Gui.Pages
             string error;
             if (!TryReadLineSettings(out baudRate, out dataBits, out parity, out stopBits, out error))
             {
+                errorTitle = "参数无效";
+                errorDetail = error;
                 AppendSystemLine(error, Theme.Yellow);
                 return false;
             }
@@ -124,10 +133,39 @@ namespace Mfb.Gui.Pages
             }
             catch (Exception ex)
             {
-                AppendSystemLine(string.Format("打开 {0} 失败: {1}", portName, ex.Message), Theme.Red);
+                DescribeOpenError(portName, ex, out errorTitle, out errorDetail);
+                AppendSystemLine(errorDetail, Theme.Red);
                 UpdateConnectionUi(false);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// 把串口打开异常翻译成用户可读的标题和提示。
+        /// </summary>
+        private static void DescribeOpenError(string portName, Exception ex,
+            out string errorTitle, out string errorDetail)
+        {
+            if (ex is UnauthorizedAccessException)
+            {
+                errorTitle = "端口被占用";
+                errorDetail = string.Format(
+                    "{0} 正被其他程序占用（访问被拒绝），无法连接。\r\n" +
+                    "请关闭占用该 COM 口的程序（或另一个 MFB Studio 窗口）后重试。",
+                    portName);
+                return;
+            }
+            if (ex is System.IO.IOException)
+            {
+                errorTitle = "设备不可用";
+                errorDetail = string.Format(
+                    "{0} 无法打开：设备不存在或已断开。\r\n" +
+                    "请检查 USB 连接后点击「刷新」，再重新连接。",
+                    portName);
+                return;
+            }
+            errorTitle = "连接失败";
+            errorDetail = string.Format("打开 {0} 失败：{1}", portName, ex.Message);
         }
 
         /// <summary>
@@ -254,6 +292,7 @@ namespace Mfb.Gui.Pages
                 _autoSendTimer.Stop();
                 _autoSendTimer.Dispose();
                 _mfb.UartDataReceived -= OnDataReceived;
+                _mfb.InfoChanged -= OnMfbInfoChanged;
                 _uart.StatusChanged -= OnServiceStatusChanged;
                 _uart.ErrorOccurred -= OnServiceErrorOccurred;
             }
@@ -1082,6 +1121,16 @@ namespace Mfb.Gui.Pages
             }
         }
 
+        private void OnMfbInfoChanged(MfbInfo info)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<MfbInfo>(OnMfbInfoChanged), info);
+                return;
+            }
+            UpdateConnectionUi(_uart.IsOpen);
+        }
+
         private void OnServiceStatusChanged(string status)
         {
             if (InvokeRequired)
@@ -1114,7 +1163,19 @@ namespace Mfb.Gui.Pages
                 SetAutoSendCheckedSilently(false);
                 AppendSystemLine("串口已断开，定时发送已停止", Theme.Yellow);
             }
-            if (connected)
+            MfbInfo info = _mfb.Info;
+            bool uartActive = !_mfb.IsProtocolAvailable || info == null ||
+                              info.ActiveMode == MfbProtocol.ModeUart;
+            string modeName = (info != null) ? MfbProtocol.ModeName(info.ActiveMode) : string.Empty;
+
+            if (connected && !uartActive)
+            {
+                _pageStatusPill.SetPill("已连接 · " + modeName + " 模式（非 UART）",
+                    Theme.Yellow, Theme.Yellow,
+                    UiUtils.Blend(Theme.Panel, Theme.Yellow, 0.12F),
+                    UiUtils.Blend(Theme.Panel, Theme.Yellow, 0.40F));
+            }
+            else if (connected)
             {
                 _pageStatusPill.SetPill("串口已打开", Theme.Green, Theme.Green,
                     UiUtils.Blend(Theme.Panel, Theme.Green, 0.12F),
@@ -1122,7 +1183,7 @@ namespace Mfb.Gui.Pages
             }
             else
             {
-                _pageStatusPill.SetPill("串口已关闭", Theme.TextDim, Theme.TextMuted,
+                _pageStatusPill.SetPill("未连接", Theme.TextDim, Theme.TextMuted,
                     Theme.PanelAlt, Theme.Border);
             }
             LayoutHeaderButtons();
@@ -1132,8 +1193,21 @@ namespace Mfb.Gui.Pages
                 _paramPortValue.Text = connected ? _uart.PortName : "--";
                 _paramBaudValue.Text = connected ? _baudCombo.Text : "--";
                 _paramFormatValue.Text = BuildFormatText();
-                _paramStateValue.Text = connected ? "已打开" : "已关闭";
-                _paramStateValue.ForeColor = connected ? Theme.Green : Theme.TextDim;
+                if (!connected)
+                {
+                    _paramStateValue.Text = "未连接";
+                    _paramStateValue.ForeColor = Theme.TextDim;
+                }
+                else if (!uartActive)
+                {
+                    _paramStateValue.Text = "未启用（" + modeName + " 模式）";
+                    _paramStateValue.ForeColor = Theme.Yellow;
+                }
+                else
+                {
+                    _paramStateValue.Text = "已打开";
+                    _paramStateValue.ForeColor = Theme.Green;
+                }
             }
         }
 

@@ -17,6 +17,8 @@ namespace Mfb.Gui.Forms
     public class MainForm : Form
     {
         private const int DwmwaUseImmersiveDarkMode = 20;
+        private const int WmDeviceChange = 0x0219;
+        private const int DeviceChangeRefreshDelayMs = 400;
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute,
@@ -24,6 +26,7 @@ namespace Mfb.Gui.Forms
 
         private readonly UartService _uart = new UartService();
         private readonly MfbClient _mfb;
+        private readonly Timer _deviceChangeTimer = new Timer();
         private readonly List<NavButton> _navButtons = new List<NavButton>();
         private readonly Dictionary<NavIcon, NavButton> _navMap = new Dictionary<NavIcon, NavButton>();
         private readonly Dictionary<NavIcon, UserControl> _pages = new Dictionary<NavIcon, UserControl>();
@@ -49,6 +52,8 @@ namespace Mfb.Gui.Forms
             DoubleBuffered = true;
 
             _mfb = new MfbClient(_uart);
+            _deviceChangeTimer.Interval = DeviceChangeRefreshDelayMs;
+            _deviceChangeTimer.Tick += OnDeviceChangeTimerTick;
             InitPages();
             BuildLayout();
             AddPagesToContent();
@@ -88,6 +93,23 @@ namespace Mfb.Gui.Forms
                 area.Top + (area.Height - Height) / 2);
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == WmDeviceChange && _deviceChangeTimer != null)
+            {
+                /* USB 插拔会连续来多条 WM_DEVICECHANGE，等消息安静后再刷新 */
+                _deviceChangeTimer.Stop();
+                _deviceChangeTimer.Start();
+            }
+        }
+
+        private void OnDeviceChangeTimerTick(object sender, EventArgs e)
+        {
+            _deviceChangeTimer.Stop();
+            RefreshPorts();
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
@@ -117,7 +139,7 @@ namespace Mfb.Gui.Forms
             _pages[NavIcon.Uart] = _uartPage;
             _pages[NavIcon.I2c] = new I2cPage(_mfb);
             _pages[NavIcon.Spi] = new PlaceholderPage(
-                "SPI 调试器",
+                "USB-SPI",
                 "USB ↔ SPI2 · PB12 (CS) / PB13 (SCK) / PB14 (MISO) / PB15 (MOSI)",
                 "规划中",
                 Theme.Yellow,
@@ -329,8 +351,8 @@ namespace Mfb.Gui.Forms
             AddGroupLabel(navFlow, "工具");
             AddNavButton(navFlow, NavIcon.Overview, "概览", string.Empty);
             AddNavButton(navFlow, NavIcon.Uart, "USB-UART", string.Empty);
-            AddNavButton(navFlow, NavIcon.I2c, "I2C 调试", string.Empty);
-            AddNavButton(navFlow, NavIcon.Spi, "SPI 调试", string.Empty);
+            AddNavButton(navFlow, NavIcon.I2c, "USB-I2C", string.Empty);
+            AddNavButton(navFlow, NavIcon.Spi, "USB-SPI", string.Empty);
             AddNavButton(navFlow, NavIcon.Daplink, "DAPLink", "规划");
             AddNavButton(navFlow, NavIcon.Bootloader, "Bootloader", "规划");
 
@@ -528,6 +550,23 @@ namespace Mfb.Gui.Forms
             string previousPort = previous != null ? previous.PortName : string.Empty;
             PortInfo[] ports = _uart.GetPorts();
 
+            if (!_uart.IsOpen)
+            {
+                /* 清除上一次连接失败留下的错误胶囊/状态栏 */
+                UpdateConnectionUi(false, string.Empty);
+            }
+
+            /* 当前连接的串口已经不在场：设备被拔出，强制断开并同步所有页面 */
+            if (_uart.IsOpen && !ContainsPort(ports, _uart.PortName))
+            {
+                string lostPort = _uart.PortName;
+                _uartPage.ClosePort();
+                SetErrorPill("设备已拔出");
+                _statusConnLabel.Text = string.Format("● {0} 设备已拔出，连接已断开", lostPort);
+                _statusConnLabel.ForeColor = Theme.Red;
+                _uartPage.ShowWarning(string.Format("设备 {0} 已拔出，连接已断开", lostPort));
+            }
+
             _portCombo.Items.Clear();
             foreach (PortInfo port in ports)
             {
@@ -569,6 +608,22 @@ namespace Mfb.Gui.Forms
             _portCombo.SelectedIndex = selectedIndex;
         }
 
+        private static bool ContainsPort(PortInfo[] ports, string portName)
+        {
+            if (ports == null || string.IsNullOrEmpty(portName))
+            {
+                return false;
+            }
+            foreach (PortInfo port in ports)
+            {
+                if (string.Equals(port.PortName, portName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void OnConnectClicked()
         {
             if (_uart.IsOpen)
@@ -580,15 +635,24 @@ namespace Mfb.Gui.Forms
             PortInfo portInfo = _portCombo.SelectedItem as PortInfo;
             if (portInfo == null || string.IsNullOrEmpty(portInfo.PortName))
             {
+                UpdateConnectionUi(false, string.Empty);
                 _connectPill.SetPill("未检测到设备", Theme.Yellow, Theme.Yellow,
                     UiUtils.Blend(Theme.Toolbar, Theme.Yellow, 0.10F),
                     UiUtils.Blend(Theme.Toolbar, Theme.Yellow, 0.38F));
+                _statusConnLabel.Text = "● 未检测到 USB 设备";
+                _statusConnLabel.ForeColor = Theme.Yellow;
+                MessageBox.Show(this,
+                    "未检测到可用的 USB 设备。\r\n请确认板子已插好，然后点击「刷新」重试。",
+                    "MFB Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            if (!_uartPage.OpenPort(portInfo.PortName))
+            string errorTitle;
+            string errorDetail;
+            if (!_uartPage.OpenPort(portInfo.PortName, out errorTitle, out errorDetail))
             {
                 UpdateConnectionUi(false, string.Empty);
+                ShowConnectionError(portInfo.PortName, errorTitle, errorDetail);
                 return;
             }
 
@@ -600,6 +664,22 @@ namespace Mfb.Gui.Forms
                 _uartPage.ShowWarning(
                     "请将固件 usbd_conf.h 的 USB_APP_MODE 改为 USB_APP_MODE_UART 后重新编译烧录。");
             }
+        }
+
+        private void SetErrorPill(string text)
+        {
+            _connectPill.SetPill(text, Theme.Red, Theme.Red,
+                UiUtils.Blend(Theme.Toolbar, Theme.Red, 0.12F),
+                UiUtils.Blend(Theme.Toolbar, Theme.Red, 0.40F));
+        }
+
+        private void ShowConnectionError(string portName, string errorTitle, string errorDetail)
+        {
+            SetErrorPill(errorTitle);
+            _statusConnLabel.Text = string.Format("● {0} {1}", portName, errorTitle);
+            _statusConnLabel.ForeColor = Theme.Red;
+            MessageBox.Show(this, errorDetail, "MFB Studio — " + errorTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void OnUartStatusChanged(string status)
@@ -671,8 +751,12 @@ namespace Mfb.Gui.Forms
 
         private void AddModeMenuItem(ContextMenuStrip menu, byte mode)
         {
-            ToolStripMenuItem item = new ToolStripMenuItem("切换到 " + MfbProtocol.ModeName(mode));
-            item.ForeColor = Theme.Text;
+            MfbInfo info = _mfb.Info;
+            bool isCurrent = info != null && info.ActiveMode == mode;
+            ToolStripMenuItem item = new ToolStripMenuItem(
+                isCurrent ? "● " + MfbProtocol.ModeName(mode) + "（当前）"
+                          : "    切换到 " + MfbProtocol.ModeName(mode));
+            item.ForeColor = isCurrent ? Theme.TextDim : Theme.Text;
             item.BackColor = Theme.Panel;
             item.Click += delegate
             {
@@ -695,6 +779,7 @@ namespace Mfb.Gui.Forms
             byte status = _mfb.ModeSet(mode);
             if (status != MfbProtocol.StatusOk)
             {
+                _mfb.Probe();
                 MessageBox.Show(this,
                     "切换工作模式失败: " + MfbProtocol.StatusText(status),
                     "MFB Studio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
