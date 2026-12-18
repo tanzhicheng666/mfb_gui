@@ -215,7 +215,7 @@ namespace Mfb.Gui.Pages
             title.Location = new Point(0, 0);
 
             Label subtitle = new Label();
-            subtitle.Text = "USB CDC ↔ USART1 · PA9 (TX) / PA10 (RX) · 固件 v1.2.0 已支持";
+            subtitle.Text = "USB CDC ↔ USART1 · PA9 (TX) / PA10 (RX)";
             subtitle.Font = Theme.MonoSmallFont;
             subtitle.ForeColor = Theme.TextMuted;
             subtitle.BackColor = Theme.Background;
@@ -671,7 +671,7 @@ namespace Mfb.Gui.Pages
             title.TextAlign = ContentAlignment.MiddleLeft;
 
             Label body = new Label();
-            body.Text = "当前固件通过 USB CDC 虚拟串口与 USART1 透传，波特率等参数由 CDC Line Coding 下发。打开设备后可直接与 PA9 / PA10 上的串口设备通信。";
+            body.Text = "固件需编译为 UART 透传模式后使用：USB CDC 虚拟串口与 USART1 透传，波特率等参数由 CDC Line Coding 下发。打开设备后可直接与 PA9 / PA10 上的串口设备通信。";
             body.Font = Theme.SmallFont;
             body.ForeColor = Theme.TextMuted;
             body.BackColor = Theme.Panel;

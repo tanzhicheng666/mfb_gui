@@ -15,11 +15,6 @@ namespace Mfb.Gui.Pages
         private Label _connectionValueLabel;
         private Label _connectionDescLabel;
 
-        /// <summary>
-        /// 用户点击“刷新设备信息”时触发。
-        /// </summary>
-        public event Action RefreshRequested;
-
         public OverviewPage()
         {
             BackColor = Theme.Background;
@@ -98,7 +93,7 @@ namespace Mfb.Gui.Pages
             title.Location = new Point(0, 0);
 
             Label subtitle = new Label();
-            subtitle.Text = "STM32F103 Multi-Function Board · USB 全速 12 Mbps · 原理图 V1.0";
+            subtitle.Text = "STM32F103 Multi-Function Board · USB 全速 12 Mbps · 硬件信息来自原理图与芯片手册";
             subtitle.Font = Theme.MonoSmallFont;
             subtitle.ForeColor = Theme.TextMuted;
             subtitle.BackColor = Theme.Background;
@@ -107,27 +102,6 @@ namespace Mfb.Gui.Pages
 
             header.Controls.Add(title);
             header.Controls.Add(subtitle);
-
-            FlatButton refreshButton = new FlatButton();
-            refreshButton.Text = "刷新设备信息";
-            refreshButton.Size = new Size(108, 30);
-            refreshButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            refreshButton.Click += delegate
-            {
-                if (RefreshRequested != null)
-                {
-                    RefreshRequested();
-                }
-            };
-            header.Controls.Add(refreshButton);
-            EventHandler layoutButton = delegate
-            {
-                float scale = refreshButton.Height > 0 ? refreshButton.Height / 30F : 1F;
-                refreshButton.Location = new Point(header.Width - refreshButton.Width,
-                    (int)(4F * scale));
-            };
-            header.Resize += layoutButton;
-            refreshButton.SizeChanged += layoutButton;
 
             return header;
         }
@@ -138,22 +112,20 @@ namespace Mfb.Gui.Pages
             stats.Dock = DockStyle.Fill;
             stats.BackColor = Theme.Background;
             stats.Margin = new Padding(0, 2, 0, 10);
-            stats.ColumnCount = 4;
+            stats.ColumnCount = 2;
             stats.RowCount = 1;
             stats.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            for (int index = 0; index < 4; index++)
-            {
-                stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
-            }
+            stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
 
             CardPanel connectCard = CreateStatCard("连接状态", "未连接", "请在顶部工具栏选择串口", Theme.TextDim);
             _connectionValueLabel = FindValueLabel(connectCard);
             _connectionDescLabel = FindDescLabel(connectCard);
             stats.Controls.Add(connectCard, 0, 0);
 
-            stats.Controls.Add(CreateStatCard("固件版本", "待读取", "连接后读取设备信息", Theme.TextDim), 1, 0);
-            stats.Controls.Add(CreateStatCard("当前工作模式", "UART 透传", "USB CDC ↔ USART1 桥接", Theme.Accent), 2, 0);
-            stats.Controls.Add(CreateStatCard("板载电压", "5 V", "VBUS 标称 · LDO 输出 3.30 V", Theme.TextBright), 3, 0);
+            CardPanel usbCard = CreateStatCard("USB 接口", "Type-C", "USB 2.0 全速 · 12 Mbps", Theme.TextBright);
+            usbCard.Margin = new Padding(0, 0, 0, 0);
+            stats.Controls.Add(usbCard, 1, 0);
             return stats;
         }
 
@@ -231,20 +203,20 @@ namespace Mfb.Gui.Pages
             }
 
             CardPanel uartTile = CreateModuleTile("USB-UART 透传",
-                "USB CDC 虚拟串口 ↔ USART1，波特率由 Line Coding 下发",
-                "PA9 TX · PA10 RX · 115200 8N1", "已支持", Theme.Green);
+                "USB CDC 虚拟串口 ↔ USART1，需固件为 UART 透传模式",
+                "PA9 TX · PA10 RX", "上位机可用", Theme.Green);
             uartTile.Margin = new Padding(0, 6, 10, 8);
             tiles.Controls.Add(uartTile, 0, 0);
 
             CardPanel i2cTile = CreateModuleTile("I2C 调试",
-                "主机读写、总线扫描；双板从机 0x30",
-                "PB6 SCL · PB7 SDA · ≤400 kHz", "桥接已通", Theme.Yellow);
+                "固件为双板固定帧桥接；上位机调试页待实现",
+                "PB6 SCL · PB7 SDA", "固件已通", Theme.Yellow);
             i2cTile.Margin = new Padding(0, 6, 0, 8);
             tiles.Controls.Add(i2cTile, 1, 0);
 
             CardPanel spiTile = CreateModuleTile("SPI 调试",
-                "全双工传输、Mode 0-3、主从可切换",
-                "PB12 CS · PB13 SCK · PB14 MISO · PB15 MOSI", "桥接已通", Theme.Yellow);
+                "固件为双板固定帧桥接；上位机调试页待实现",
+                "PB12 CS · PB13 SCK · PB14 MISO · PB15 MOSI", "固件已通", Theme.Yellow);
             spiTile.Margin = new Padding(0, 6, 10, 8);
             tiles.Controls.Add(spiTile, 0, 1);
 
@@ -256,7 +228,7 @@ namespace Mfb.Gui.Pages
 
             CardPanel bootTile = CreateModuleTile("Bootloader 固件升级",
                 "进入 Bootloader、擦除 / 烧录 / 校验 / 跳转 APP，升级过程全程可视",
-                "Flash 64 KB · Bootloader 0x08000000 · APP 0x08004000", "规划中", Theme.TextMuted);
+                "Flash 64 KB · 分区方案待定", "规划中", Theme.TextMuted);
             bootTile.Margin = new Padding(0, 6, 0, 8);
             tiles.Controls.Add(bootTile, 0, 2);
             tiles.SetColumnSpan(bootTile, 2);
@@ -324,43 +296,32 @@ namespace Mfb.Gui.Pages
             column.BackColor = Theme.Background;
             column.Margin = new Padding(0);
             column.ColumnCount = 1;
-            column.RowCount = 3;
+            column.RowCount = 2;
             column.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            column.RowStyles.Add(new RowStyle(SizeType.Absolute, 190F));
-            column.RowStyles.Add(new RowStyle(SizeType.Absolute, 190F));
-            column.RowStyles.Add(new RowStyle(SizeType.Absolute, 148F));
+            column.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
+            column.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
 
-            CardPanel hardwareCard = CreateKvCard("硬件信息", new string[]
+            CardPanel hardwareCard = CreateKvCard("硬件信息（原理图 / 芯片手册）", new string[]
             {
                 "MCU", "内核 / 主频", "Flash / SRAM", "外部晶振", "USB 接口", "LDO 输出"
             }, new string[]
             {
                 "STM32F103C8T6", "Cortex-M3 · 72 MHz", "64 KB / 20 KB",
-                "8 MHz (HSE)", "Type-C · USB FS 12 Mbps", "3.30 V"
-            }, new Color[] { Theme.Text, Theme.Text, Theme.Text, Theme.Text, Theme.Text, Theme.Green }, false);
+                "8 MHz (HSE)", "Type-C · USB FS", "3.3 V (标称)"
+            }, new Color[] { Theme.Text, Theme.Text, Theme.Text, Theme.Text, Theme.Text, Theme.Text }, false);
             hardwareCard.Margin = new Padding(0, 4, 0, 8);
             column.Controls.Add(hardwareCard, 0, 0);
 
-            CardPanel pinsCard = CreateKvCard("引脚映射", new string[]
+            CardPanel pinsCard = CreateKvCard("引脚映射（原理图 / 固件）", new string[]
             {
                 "USART1", "I2C1", "SPI2", "SWD", "LED", "KEY"
             }, new string[]
             {
                 "PA9 TX / PA10 RX", "PB6 SCL / PB7 SDA", "PB12-PB15",
-                "PA13 / PA14", "PC13 / PC14 / PC15", "PB4 / PB5"
+                "PA13 / PA14", "PC14 RUN / PC13 DBG", "PB4 / PB5"
             }, new Color[] { Theme.Accent, Theme.Accent, Theme.Accent, Theme.Accent, Theme.Accent, Theme.Accent }, true);
-            pinsCard.Margin = new Padding(0, 0, 0, 8);
+            pinsCard.Margin = new Padding(0, 0, 0, 0);
             column.Controls.Add(pinsCard, 0, 1);
-
-            CardPanel peripheralCard = CreateKvCard("板载外设", new string[]
-            {
-                "指示灯", "调试串口", "用户按键"
-            }, new string[]
-            {
-                "PC13 / PC14 / PC15", "USART1 (PA9 / PA10)", "PB4 / PB5"
-            }, new Color[] { Theme.Text, Theme.Text, Theme.Text }, false);
-            peripheralCard.Margin = new Padding(0, 0, 0, 0);
-            column.Controls.Add(peripheralCard, 0, 2);
 
             return column;
         }

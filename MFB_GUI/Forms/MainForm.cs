@@ -35,7 +35,6 @@ namespace Mfb.Gui.Forms
         private Panel _contentPanel;
         private Label _statusConnLabel;
         private Label _statusCounterLabel;
-        private Label _sidebarStatusLabel;
 
         public MainForm()
         {
@@ -108,10 +107,6 @@ namespace Mfb.Gui.Forms
         private void InitPages()
         {
             _overviewPage = new OverviewPage();
-            _overviewPage.RefreshRequested += delegate
-            {
-                RefreshPorts();
-            };
             _uartPage = new UartPage(_uart);
             _uartPage.CountersChanged += OnCountersChanged;
 
@@ -288,17 +283,10 @@ namespace Mfb.Gui.Forms
 
             StatusPill usbPill = new StatusPill();
             usbPill.ShowDot = false;
-            usbPill.SetPill("USB CDC · FS 12 Mbps", Theme.TextDim, Theme.TextMuted,
+            usbPill.SetPill("USB FS · 12 Mbps", Theme.TextDim, Theme.TextMuted,
                 Theme.PanelAlt, Theme.Border);
             usbPill.Margin = new Padding(0, 0, 7, 0);
             right.Controls.Add(usbPill);
-
-            StatusPill boardPill = new StatusPill();
-            boardPill.ShowDot = false;
-            boardPill.SetPill("STM32F103C8T6", Theme.TextDim, Theme.TextMuted,
-                Theme.PanelAlt, Theme.Border);
-            boardPill.Margin = new Padding(0, 0, 7, 0);
-            right.Controls.Add(boardPill);
 
             StatusPill versionPill = new StatusPill();
             versionPill.ShowDot = false;
@@ -422,16 +410,6 @@ namespace Mfb.Gui.Forms
             card.BorderColor = Theme.Border;
             card.BackColor = Theme.Sidebar;
 
-            _sidebarStatusLabel = new Label();
-            _sidebarStatusLabel.Text = "● 未连接";
-            _sidebarStatusLabel.Font = Theme.SmallFont;
-            _sidebarStatusLabel.ForeColor = Theme.TextMuted;
-            _sidebarStatusLabel.BackColor = Theme.Panel;
-            _sidebarStatusLabel.AutoSize = true;
-            _sidebarStatusLabel.UseMnemonic = false;
-            _sidebarStatusLabel.Location = new Point(12, 10);
-            card.Controls.Add(_sidebarStatusLabel);
-
             Label name = new Label();
             name.Text = "STM32F103C8T6";
             name.Font = Theme.BaseFontBold;
@@ -439,28 +417,38 @@ namespace Mfb.Gui.Forms
             name.BackColor = Theme.Panel;
             name.AutoSize = true;
             name.UseMnemonic = false;
-            name.Location = new Point(12, 32);
+            name.Location = new Point(12, 12);
             card.Controls.Add(name);
 
             Label sub = new Label();
-            sub.Text = "多功能板 · USB CDC";
+            sub.Text = "多功能板 · USB 全速设备";
             sub.Font = Theme.SmallFont;
             sub.ForeColor = Theme.TextMuted;
             sub.BackColor = Theme.Panel;
             sub.AutoSize = true;
             sub.UseMnemonic = false;
-            sub.Location = new Point(12, 54);
+            sub.Location = new Point(12, 34);
             card.Controls.Add(sub);
 
-            Label leds = new Label();
-            leds.Text = "LED  PC13 / PC14 / PC15";
-            leds.Font = Theme.MonoSmallFont;
-            leds.ForeColor = Theme.TextDim;
-            leds.BackColor = Theme.Panel;
-            leds.AutoSize = true;
-            leds.UseMnemonic = false;
-            leds.Location = new Point(12, 78);
-            card.Controls.Add(leds);
+            Label ledRun = new Label();
+            ledRun.Text = "LED_RUN    PC14";
+            ledRun.Font = Theme.MonoSmallFont;
+            ledRun.ForeColor = Theme.TextDim;
+            ledRun.BackColor = Theme.Panel;
+            ledRun.AutoSize = true;
+            ledRun.UseMnemonic = false;
+            ledRun.Location = new Point(12, 58);
+            card.Controls.Add(ledRun);
+
+            Label ledDebug = new Label();
+            ledDebug.Text = "LED_DEBUG  PC13";
+            ledDebug.Font = Theme.MonoSmallFont;
+            ledDebug.ForeColor = Theme.TextDim;
+            ledDebug.BackColor = Theme.Panel;
+            ledDebug.AutoSize = true;
+            ledDebug.UseMnemonic = false;
+            ledDebug.Location = new Point(12, 78);
+            card.Controls.Add(ledDebug);
 
             return card;
         }
@@ -498,8 +486,7 @@ namespace Mfb.Gui.Forms
             _statusConnLabel.Margin = new Padding(0, 0, 14, 0);
             left.Controls.Add(_statusConnLabel);
 
-            left.Controls.Add(CreateStatusLabel("STM32F103C8T6", Theme.TextDim));
-            left.Controls.Add(CreateStatusLabel("USB CDC · FS 12 Mbps", Theme.TextDim));
+            left.Controls.Add(CreateStatusLabel("USB FS · 12 Mbps", Theme.TextDim));
 
             FlowLayoutPanel right = new FlowLayoutPanel();
             right.Dock = DockStyle.Right;
@@ -646,8 +633,6 @@ namespace Mfb.Gui.Forms
                 _connectButton.ButtonStyle = FlatButtonStyle.Default;
                 _statusConnLabel.Text = string.Format("● 已连接 · {0}", portName);
                 _statusConnLabel.ForeColor = Theme.Green;
-                _sidebarStatusLabel.Text = string.Format("● 已连接 · {0}", portName);
-                _sidebarStatusLabel.ForeColor = Theme.Green;
             }
             else
             {
@@ -657,8 +642,6 @@ namespace Mfb.Gui.Forms
                 _connectButton.ButtonStyle = FlatButtonStyle.Primary;
                 _statusConnLabel.Text = "● 未连接";
                 _statusConnLabel.ForeColor = Theme.TextMuted;
-                _sidebarStatusLabel.Text = "● 未连接";
-                _sidebarStatusLabel.ForeColor = Theme.TextMuted;
             }
             _overviewPage.SetConnectionState(connected, portName);
         }
