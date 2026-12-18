@@ -44,6 +44,7 @@
     <Reference Include="System.Drawing" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Management" />
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
@@ -64,6 +65,7 @@
     <Compile Include="Controls\StatusPill.cs">
       <SubType>Component</SubType>
     </Compile>
+    <Compile Include="Services\PortInfo.cs" />
     <Compile Include="Services\UartService.cs" />
     <Compile Include="Forms\MainForm.cs">
       <SubType>Form</SubType>

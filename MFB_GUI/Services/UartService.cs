@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO.Ports;
+using System.Management;
 
 namespace Mfb.Gui.Services
 {
@@ -56,6 +58,100 @@ namespace Mfb.Gui.Services
             string[] names = SerialPort.GetPortNames();
             Array.Sort(names, ComparePortName);
             return names;
+        }
+
+        /// <summary>
+        /// 枚举串口并附带设备信息：优先返回本项目多功能板，其余按 COM 编号排序。
+        /// WMI 不可用时自动退回 SerialPort.GetPortNames()。
+        /// </summary>
+        public PortInfo[] GetPorts()
+        {
+            List<PortInfo> ports = new List<PortInfo>();
+            try
+            {
+                using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                    "SELECT Name, DeviceID FROM Win32_PnPEntity WHERE Name LIKE '%(COM%'"))
+                {
+                    foreach (ManagementBaseObject item in searcher.Get())
+                    {
+                        string name = item["Name"] as string;
+                        string deviceId = item["DeviceID"] as string;
+                        string portName = ExtractComPort(name);
+                        if (portName.Length == 0)
+                        {
+                            continue;
+                        }
+                        ports.Add(new PortInfo(portName, StripPortSuffix(name), deviceId));
+                    }
+                }
+            }
+            catch
+            {
+                /* WMI 不可用时忽略，后面用基础枚举补全 */
+            }
+
+            string[] simpleNames = SerialPort.GetPortNames();
+            foreach (string portName in simpleNames)
+            {
+                bool exists = false;
+                foreach (PortInfo info in ports)
+                {
+                    if (string.Equals(info.PortName, portName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists)
+                {
+                    ports.Add(new PortInfo(portName, string.Empty, string.Empty));
+                }
+            }
+
+            ports.Sort(ComparePortInfo);
+            return ports.ToArray();
+        }
+
+        private static int ComparePortInfo(PortInfo left, PortInfo right)
+        {
+            if (left.IsMfbBoard != right.IsMfbBoard)
+            {
+                return left.IsMfbBoard ? -1 : 1;
+            }
+            return ComparePortName(left.PortName, right.PortName);
+        }
+
+        private static string ExtractComPort(string deviceName)
+        {
+            if (string.IsNullOrEmpty(deviceName))
+            {
+                return string.Empty;
+            }
+            int start = deviceName.IndexOf("(COM", StringComparison.OrdinalIgnoreCase);
+            if (start < 0)
+            {
+                return string.Empty;
+            }
+            int end = deviceName.IndexOf(')', start + 1);
+            if (end < 0)
+            {
+                return string.Empty;
+            }
+            return deviceName.Substring(start + 1, end - start - 1);
+        }
+
+        private static string StripPortSuffix(string deviceName)
+        {
+            if (string.IsNullOrEmpty(deviceName))
+            {
+                return string.Empty;
+            }
+            int index = deviceName.IndexOf("(COM", StringComparison.OrdinalIgnoreCase);
+            if (index > 0)
+            {
+                return deviceName.Substring(0, index).Trim();
+            }
+            return deviceName;
         }
 
         /// <summary>

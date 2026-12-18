@@ -241,7 +241,7 @@ namespace Mfb.Gui.Forms
             _portCombo.BackColor = Theme.Input;
             _portCombo.ForeColor = Theme.Text;
             _portCombo.Font = Theme.BaseFont;
-            _portCombo.Width = 228;
+            _portCombo.Width = 310;
             _portCombo.Margin = new Padding(0, 2, 6, 0);
             left.Controls.Add(_portCombo);
 
@@ -560,16 +560,49 @@ namespace Mfb.Gui.Forms
 
         private void RefreshPorts()
         {
-            string selected = _portCombo.SelectedItem as string;
-            string[] ports = _uart.GetPortNames();
+            PortInfo previous = _portCombo.SelectedItem as PortInfo;
+            string previousPort = previous != null ? previous.PortName : string.Empty;
+            PortInfo[] ports = _uart.GetPorts();
 
             _portCombo.Items.Clear();
-            _portCombo.Items.AddRange(ports);
-            if (ports.Length > 0)
+            foreach (PortInfo port in ports)
             {
-                int index = Array.IndexOf(ports, selected);
-                _portCombo.SelectedIndex = index >= 0 ? index : 0;
+                _portCombo.Items.Add(port);
             }
+            if (ports.Length == 0)
+            {
+                return;
+            }
+
+            int selectedIndex = -1;
+            if (!string.IsNullOrEmpty(previousPort))
+            {
+                for (int index = 0; index < ports.Length; index++)
+                {
+                    if (string.Equals(ports[index].PortName, previousPort,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        selectedIndex = index;
+                        break;
+                    }
+                }
+            }
+            if (selectedIndex < 0)
+            {
+                for (int index = 0; index < ports.Length; index++)
+                {
+                    if (ports[index].IsMfbBoard)
+                    {
+                        selectedIndex = index;
+                        break;
+                    }
+                }
+            }
+            if (selectedIndex < 0)
+            {
+                selectedIndex = 0;
+            }
+            _portCombo.SelectedIndex = selectedIndex;
         }
 
         private void OnConnectClicked()
@@ -580,8 +613,8 @@ namespace Mfb.Gui.Forms
                 return;
             }
 
-            string portName = _portCombo.SelectedItem as string;
-            if (string.IsNullOrEmpty(portName))
+            PortInfo portInfo = _portCombo.SelectedItem as PortInfo;
+            if (portInfo == null || string.IsNullOrEmpty(portInfo.PortName))
             {
                 _connectPill.SetPill("未检测到设备", Theme.Yellow, Theme.Yellow,
                     UiUtils.Blend(Theme.Toolbar, Theme.Yellow, 0.10F),
@@ -589,9 +622,19 @@ namespace Mfb.Gui.Forms
                 return;
             }
 
-            if (!_uartPage.OpenPort(portName))
+            if (!_uartPage.OpenPort(portInfo.PortName))
             {
                 UpdateConnectionUi(false, string.Empty);
+                return;
+            }
+
+            if (portInfo.IsMfbBoard && !portInfo.IsMfbUartMode)
+            {
+                _uartPage.ShowWarning(string.Format(
+                    "设备枚举为「{0}」，不是 UART 透传模式，数据不会送到 USART1。",
+                    portInfo.FirmwareModeText));
+                _uartPage.ShowWarning(
+                    "请将固件 usbd_conf.h 的 USB_APP_MODE 改为 USB_APP_MODE_UART 后重新编译烧录。");
             }
         }
 

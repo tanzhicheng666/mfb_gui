@@ -143,6 +143,14 @@ namespace Mfb.Gui.Pages
             _uart.Close();
         }
 
+        /// <summary>
+        /// 在接收区追加一条黄色提示（例如固件模式与当前页面不匹配）。
+        /// </summary>
+        public void ShowWarning(string message)
+        {
+            AppendSystemLine(message, Theme.Yellow);
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
