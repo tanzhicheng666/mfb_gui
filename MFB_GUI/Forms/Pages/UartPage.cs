@@ -18,8 +18,11 @@ namespace Mfb.Gui.Pages
     public class UartPage : UserControl
     {
         private const int MaxReceiveLines = 2000;
+        private const int HexBytesPerLine = 16;
+        private const int RxIdleBreakMs = 60;
 
         private readonly UartService _uart;
+        private readonly Timer _rxFlushTimer;
 
         private Panel _headerPanel;
         private StatusPill _pageStatusPill;
@@ -47,6 +50,7 @@ namespace Mfb.Gui.Pages
         private bool _receiveAtLineStart = true;
         private bool _receiveLineHasPayload;
         private bool _rxPendingCr;
+        private int _rxHexBytesOnLine;
 
         /// <summary>
         /// RX/TX 字节计数变化时触发，参数依次为接收字节数、发送字节数。
@@ -71,6 +75,10 @@ namespace Mfb.Gui.Pages
             BackColor = Theme.Background;
             Dock = DockStyle.Fill;
             Padding = new Padding(22, 18, 22, 16);
+
+            _rxFlushTimer = new Timer();
+            _rxFlushTimer.Interval = RxIdleBreakMs;
+            _rxFlushTimer.Tick += OnRxFlushTimerTick;
 
             BuildLayout();
 
@@ -210,6 +218,8 @@ namespace Mfb.Gui.Pages
         {
             if (disposing)
             {
+                _rxFlushTimer.Stop();
+                _rxFlushTimer.Dispose();
                 _uart.DataReceived -= OnDataReceived;
                 _uart.StatusChanged -= OnServiceStatusChanged;
                 _uart.ErrorOccurred -= OnServiceErrorOccurred;
@@ -930,7 +940,25 @@ namespace Mfb.Gui.Pages
 
             _rxBytes += data.Length;
             UpdateCounters();
+
+            _rxFlushTimer.Stop();
+            _rxFlushTimer.Start();
             AppendReceivedStream(data);
+        }
+
+        private void OnRxFlushTimerTick(object sender, EventArgs e)
+        {
+            _rxFlushTimer.Stop();
+            if (_receiveBox == null || _receiveBox.IsDisposed)
+            {
+                return;
+            }
+            if (!_receiveAtLineStart)
+            {
+                EndReceiveLine();
+                _rxPendingCr = false;
+                ScrollReceiveToEnd();
+            }
         }
 
         private void OnServiceStatusChanged(string status)
@@ -1064,16 +1092,38 @@ namespace Mfb.Gui.Pages
 
             if (_hexReceiveCheck.Checked)
             {
-                _rxPendingCr = false;
                 for (int index = 0; index < data.Length; index++)
                 {
+                    byte value = data[index];
+
+                    if (_rxHexBytesOnLine >= HexBytesPerLine)
+                    {
+                        EndReceiveLine();
+                    }
+                    if (_rxPendingCr && value != 0x0A)
+                    {
+                        _rxPendingCr = false;
+                        EndReceiveLine();
+                    }
+
                     EnsureReceivePrefix();
                     if (_receiveLineHasPayload)
                     {
                         AppendReceiveText(" ", Theme.Text);
                     }
-                    AppendReceiveText(data[index].ToString("X2"), Theme.Text);
+                    AppendReceiveText(value.ToString("X2"), Theme.Text);
                     _receiveLineHasPayload = true;
+                    _rxHexBytesOnLine++;
+
+                    if (value == 0x0A)
+                    {
+                        _rxPendingCr = false;
+                        EndReceiveLine();
+                    }
+                    else if (value == 0x0D)
+                    {
+                        _rxPendingCr = true;
+                    }
                 }
             }
             else
@@ -1136,6 +1186,7 @@ namespace Mfb.Gui.Pages
             AppendReceiveText(Environment.NewLine, Theme.Text);
             _receiveAtLineStart = true;
             _receiveLineHasPayload = false;
+            _rxHexBytesOnLine = 0;
         }
 
         private void AppendReceiveText(string text, Color color)
@@ -1181,9 +1232,14 @@ namespace Mfb.Gui.Pages
 
         private void ResetReceiveState()
         {
+            if (_rxFlushTimer != null)
+            {
+                _rxFlushTimer.Stop();
+            }
             _receiveAtLineStart = true;
             _receiveLineHasPayload = false;
             _rxPendingCr = false;
+            _rxHexBytesOnLine = 0;
         }
 
         private static string FormatHex(byte[] data)
