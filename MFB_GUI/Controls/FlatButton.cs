@@ -71,6 +71,7 @@ namespace Mfb.Gui.Controls
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            float scale = UiUtils.GetScale(this);
 
             Color fillColor;
             Color borderColor;
@@ -78,9 +79,9 @@ namespace Mfb.Gui.Controls
             ResolveColors(out fillColor, out borderColor, out textColor);
 
             RectangleF rect = new RectangleF(0F, 0F, Width - 1F, Height - 1F);
-            using (GraphicsPath path = UiUtils.CreateRoundedRect(rect, _cornerRadius))
+            using (GraphicsPath path = UiUtils.CreateRoundedRect(rect, _cornerRadius * scale))
             using (SolidBrush brush = new SolidBrush(fillColor))
-            using (Pen pen = new Pen(borderColor))
+            using (Pen pen = new Pen(borderColor, scale))
             {
                 if (fillColor != Color.Transparent)
                 {

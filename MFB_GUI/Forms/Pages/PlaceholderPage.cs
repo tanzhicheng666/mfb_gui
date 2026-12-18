@@ -1,3 +1,4 @@
+using System;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -74,10 +75,13 @@ namespace Mfb.Gui.Pages
                 badge.SetPill(badgeText, badgeColor, badgeColor, fill, border);
                 badge.ShowDot = false;
                 header.Controls.Add(badge);
-                header.Resize += delegate
+                EventHandler layoutBadge = delegate
                 {
-                    badge.Location = new Point(header.Width - badge.Width, 6);
+                    float scale = badge.Height > 0 ? badge.Height / 24F : 1F;
+                    badge.Location = new Point(header.Width - badge.Width, (int)(6F * scale));
                 };
+                header.Resize += layoutBadge;
+                badge.SizeChanged += layoutBadge;
             }
 
             return header;

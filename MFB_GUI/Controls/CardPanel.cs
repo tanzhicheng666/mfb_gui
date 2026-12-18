@@ -67,10 +67,11 @@ namespace Mfb.Gui.Controls
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            float scale = UiUtils.GetScale(this);
             RectangleF rect = new RectangleF(0F, 0F, Width - 1F, Height - 1F);
-            using (GraphicsPath path = UiUtils.CreateRoundedRect(rect, _cornerRadius))
+            using (GraphicsPath path = UiUtils.CreateRoundedRect(rect, _cornerRadius * scale))
             using (SolidBrush brush = new SolidBrush(_fillColor))
-            using (Pen pen = new Pen(_borderColor))
+            using (Pen pen = new Pen(_borderColor, scale))
             {
                 e.Graphics.FillPath(brush, path);
                 e.Graphics.DrawPath(pen, path);

@@ -120,10 +120,14 @@ namespace Mfb.Gui.Pages
                 }
             };
             header.Controls.Add(refreshButton);
-            header.Resize += delegate
+            EventHandler layoutButton = delegate
             {
-                refreshButton.Location = new Point(header.Width - refreshButton.Width, 4);
+                float scale = refreshButton.Height > 0 ? refreshButton.Height / 30F : 1F;
+                refreshButton.Location = new Point(header.Width - refreshButton.Width,
+                    (int)(4F * scale));
             };
+            header.Resize += layoutButton;
+            refreshButton.SizeChanged += layoutButton;
 
             return header;
         }

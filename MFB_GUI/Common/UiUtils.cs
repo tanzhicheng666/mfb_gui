@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Windows.Forms;
 
 namespace Mfb.Gui.Common
 {
@@ -8,6 +9,23 @@ namespace Mfb.Gui.Common
     /// </summary>
     public static class UiUtils
     {
+        /// <summary>
+        /// 当前控件的 DPI 缩放比例（96 DPI 为 1.0）。
+        /// </summary>
+        public static float GetScale(Control control)
+        {
+            if (control == null)
+            {
+                return 1F;
+            }
+            int dpi = control.DeviceDpi;
+            if (dpi <= 0)
+            {
+                return 1F;
+            }
+            return dpi / 96F;
+        }
+
         /// <summary>
         /// 生成圆角矩形路径。radius 会被限制为不超过矩形短边的一半。
         /// </summary>

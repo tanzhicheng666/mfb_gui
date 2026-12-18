@@ -1,3 +1,4 @@
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -11,6 +12,8 @@ namespace Mfb.Gui.Controls
     /// </summary>
     public class StatusPill : Control
     {
+        private const float LogicalHeight = 24F;
+
         private string _pillText = string.Empty;
         private Color _pillTextColor = Theme.TextDim;
         private Color _dotColor = Theme.TextMuted;
@@ -74,38 +77,62 @@ namespace Mfb.Gui.Controls
             Invalidate();
         }
 
+        protected override void ScaleControl(SizeF factor, BoundsSpecified specified)
+        {
+            base.ScaleControl(factor, specified);
+            UpdateWidth();
+        }
+
+        /// <summary>
+        /// 从当前高度反推 DPI 缩放比例（控件高度会随 AutoScale 一起缩放）。
+        /// </summary>
+        private float GetLayoutScale()
+        {
+            if (Height <= 0)
+            {
+                return 1F;
+            }
+            return Height / LogicalHeight;
+        }
+
         private void UpdateWidth()
         {
+            float scale = GetLayoutScale();
             Size textSize = TextRenderer.MeasureText(_pillText, Font);
-            int dotWidth = _showDot ? 12 : 0;
-            Width = 20 + dotWidth + textSize.Width;
+            int dotSpace = _showDot ? (int)Math.Ceiling(12F * scale) : 0;
+            Width = (int)Math.Ceiling(20F * scale) + dotSpace + textSize.Width;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            RectangleF rect = new RectangleF(0F, 0F, Width - 1F, Height - 1F);
+            float scale = GetLayoutScale();
+
+            RectangleF rect = new RectangleF(0.5F * scale, 0.5F * scale,
+                Width - scale, Height - scale);
             float radius = Height / 2F;
 
             using (GraphicsPath path = UiUtils.CreateRoundedRect(rect, radius))
             using (SolidBrush brush = new SolidBrush(_fillColor))
-            using (Pen pen = new Pen(_borderColor))
+            using (Pen pen = new Pen(_borderColor, scale))
             {
                 e.Graphics.FillPath(brush, path);
                 e.Graphics.DrawPath(pen, path);
             }
 
-            int textLeft = 10;
+            int textLeft = (int)(10F * scale);
             if (_showDot)
             {
+                float dotSize = 7F * scale;
                 using (SolidBrush dotBrush = new SolidBrush(_dotColor))
                 {
-                    e.Graphics.FillEllipse(dotBrush, 10F, (Height - 7F) / 2F, 7F, 7F);
+                    e.Graphics.FillEllipse(dotBrush, 10F * scale,
+                        (Height - dotSize) / 2F, dotSize, dotSize);
                 }
-                textLeft = 22;
+                textLeft = (int)(22F * scale);
             }
 
-            Rectangle textRect = new Rectangle(textLeft, 0, Width - textLeft - 8, Height);
+            Rectangle textRect = new Rectangle(textLeft, 0, Width - textLeft - (int)(8F * scale), Height);
             TextRenderer.DrawText(e.Graphics, _pillText, Font, textRect, _pillTextColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
         }

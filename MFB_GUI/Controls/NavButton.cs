@@ -27,6 +27,8 @@ namespace Mfb.Gui.Controls
     /// </summary>
     public class NavButton : Control
     {
+        private const float LogicalHeight = 36F;
+
         private NavIcon _icon = NavIcon.Overview;
         private bool _active;
         private bool _hover;
@@ -87,53 +89,82 @@ namespace Mfb.Gui.Controls
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.Clear(Theme.Sidebar);
+            Graphics graphics = e.Graphics;
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.Clear(Theme.Sidebar);
+
+            float scale = Height > 0 ? Height / LogicalHeight : 1F;
 
             Color activeFill = UiUtils.Blend(Theme.Sidebar, Theme.Accent, 0.13F);
             if (_active)
             {
                 RectangleF rect = new RectangleF(0F, 0F, Width - 1F, Height - 1F);
-                using (GraphicsPath path = UiUtils.CreateRoundedRect(rect, 6F))
+                using (GraphicsPath path = UiUtils.CreateRoundedRect(rect, 6F * scale))
                 using (SolidBrush brush = new SolidBrush(activeFill))
                 {
-                    e.Graphics.FillPath(brush, path);
+                    graphics.FillPath(brush, path);
                 }
 
                 using (SolidBrush barBrush = new SolidBrush(Theme.Accent))
                 {
-                    e.Graphics.FillRectangle(barBrush, 0, 8, 3, Height - 16);
+                    graphics.FillRectangle(barBrush, 0F, 8F * scale, 3F * scale, Height - 16F * scale);
                 }
             }
             else if (_hover)
             {
                 RectangleF rect = new RectangleF(0F, 0F, Width - 1F, Height - 1F);
-                using (GraphicsPath path = UiUtils.CreateRoundedRect(rect, 6F))
+                using (GraphicsPath path = UiUtils.CreateRoundedRect(rect, 6F * scale))
                 using (SolidBrush brush = new SolidBrush(Color.FromArgb(0x22, 0x26, 0x2E)))
                 {
-                    e.Graphics.FillPath(brush, path);
+                    graphics.FillPath(brush, path);
                 }
             }
 
             Color iconColor = _active ? Theme.Accent : Theme.TextDim;
-            DrawIcon(e.Graphics, iconColor, new RectangleF(10F, (Height - 16F) / 2F, 16F, 16F));
+            GraphicsState state = graphics.Save();
+            try
+            {
+                graphics.TranslateTransform(10F * scale, (Height - 16F * scale) / 2F);
+                graphics.ScaleTransform(scale, scale);
+                DrawIcon(graphics, iconColor, new RectangleF(0F, 0F, 16F, 16F));
+            }
+            finally
+            {
+                graphics.Restore(state);
+            }
 
             Color textColor = _active ? Theme.TextBright : Color.FromArgb(0xA8, 0xAE, 0xB6);
-            Rectangle textRect = new Rectangle(34, 0, Width - 34 - 46, Height);
-            TextRenderer.DrawText(e.Graphics, Text, Font, textRect, textColor,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            int textLeft = (int)(34F * scale);
+            int badgeReserve = 0;
+            Rectangle badgeRect = Rectangle.Empty;
 
             if (!string.IsNullOrEmpty(_badgeText))
             {
-                Size badgeSize = TextRenderer.MeasureText(_badgeText, Theme.SmallFont);
-                Rectangle badgeRect = new Rectangle(Width - badgeSize.Width - 18, (Height - 16) / 2,
-                    badgeSize.Width + 8, 16);
-                using (GraphicsPath path = UiUtils.CreateRoundedRect(badgeRect, 8F))
+                Size badgeTextSize = TextRenderer.MeasureText(_badgeText, Theme.SmallFont);
+                int badgeHeight = (int)(16F * scale);
+                int badgeWidth = badgeTextSize.Width + (int)(8F * scale);
+                int badgeRight = (int)(8F * scale);
+                badgeRect = new Rectangle(Width - badgeWidth - badgeRight,
+                    (Height - badgeHeight) / 2, badgeWidth, badgeHeight);
+                badgeReserve = badgeWidth + badgeRight;
+            }
+
+            int textWidth = Width - textLeft - badgeReserve - (int)(4F * scale);
+            if (textWidth > 0)
+            {
+                Rectangle textRect = new Rectangle(textLeft, 0, textWidth, Height);
+                TextRenderer.DrawText(graphics, Text, Font, textRect, textColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            }
+
+            if (badgeRect.Width > 0)
+            {
+                using (GraphicsPath path = UiUtils.CreateRoundedRect(badgeRect, badgeRect.Height / 2F))
                 using (SolidBrush brush = new SolidBrush(Color.FromArgb(0x28, 0x2D, 0x36)))
                 {
-                    e.Graphics.FillPath(brush, path);
+                    graphics.FillPath(brush, path);
                 }
-                TextRenderer.DrawText(e.Graphics, _badgeText, Theme.SmallFont, badgeRect,
+                TextRenderer.DrawText(graphics, _badgeText, Theme.SmallFont, badgeRect,
                     Theme.TextMuted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
         }

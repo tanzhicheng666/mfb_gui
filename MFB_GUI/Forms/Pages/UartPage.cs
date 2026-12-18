@@ -243,6 +243,14 @@ namespace Mfb.Gui.Pages
             {
                 LayoutHeaderButtons();
             };
+            _pageStatusPill.SizeChanged += delegate
+            {
+                LayoutHeaderButtons();
+            };
+            _clearButton.SizeChanged += delegate
+            {
+                LayoutHeaderButtons();
+            };
             return header;
         }
 
@@ -252,9 +260,17 @@ namespace Mfb.Gui.Pages
             {
                 return;
             }
+            float scale = _clearButton.Height > 0 ? _clearButton.Height / 30F : 1F;
             int buttonX = _headerPanel.Width - _clearButton.Width;
-            _clearButton.Location = new Point(buttonX, 2);
-            _pageStatusPill.Location = new Point(buttonX - _pageStatusPill.Width - 10, 5);
+            _clearButton.Location = new Point(buttonX, (int)(2F * scale));
+            _pageStatusPill.Location = new Point(buttonX - _pageStatusPill.Width - (int)(10F * scale),
+                (int)(5F * scale));
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            LayoutHeaderButtons();
         }
 
         private CardPanel CreateConfigBar()

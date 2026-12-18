@@ -12,6 +12,8 @@ namespace Mfb.Gui.Controls
     /// </summary>
     public class DarkCheckBox : Control
     {
+        private const float LogicalHeight = 20F;
+
         private bool _checked;
 
         /// <summary>
@@ -45,6 +47,12 @@ namespace Mfb.Gui.Controls
             Height = 20;
         }
 
+        protected override void ScaleControl(SizeF factor, BoundsSpecified specified)
+        {
+            base.ScaleControl(factor, specified);
+            UpdateWidth();
+        }
+
         protected override void OnTextChanged(EventArgs e)
         {
             base.OnTextChanged(e);
@@ -57,10 +65,20 @@ namespace Mfb.Gui.Controls
             UpdateWidth();
         }
 
+        private float GetLayoutScale()
+        {
+            if (Height <= 0)
+            {
+                return 1F;
+            }
+            return Height / LogicalHeight;
+        }
+
         private void UpdateWidth()
         {
+            float scale = GetLayoutScale();
             Size textSize = TextRenderer.MeasureText(Text ?? string.Empty, Font);
-            Width = 20 + textSize.Width;
+            Width = (int)Math.Ceiling(20F * scale) + textSize.Width;
         }
 
         protected override void OnClick(EventArgs e)
@@ -72,42 +90,44 @@ namespace Mfb.Gui.Controls
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            float scale = GetLayoutScale();
 
-            const int BoxSize = 13;
-            RectangleF boxRect = new RectangleF(1F, (Height - BoxSize) / 2F, BoxSize, BoxSize);
+            float boxSize = 13F * scale;
+            RectangleF boxRect = new RectangleF(1F * scale, (Height - boxSize) / 2F, boxSize, boxSize);
 
             if (_checked)
             {
-                using (GraphicsPath path = UiUtils.CreateRoundedRect(boxRect, 3F))
+                using (GraphicsPath path = UiUtils.CreateRoundedRect(boxRect, 3F * scale))
                 using (SolidBrush brush = new SolidBrush(Theme.Accent))
                 {
                     e.Graphics.FillPath(brush, path);
                 }
-                using (Pen checkPen = new Pen(Color.White, 1.8F))
+                using (Pen checkPen = new Pen(Color.White, 1.8F * scale))
                 {
                     checkPen.StartCap = LineCap.Round;
                     checkPen.EndCap = LineCap.Round;
                     checkPen.LineJoin = LineJoin.Round;
                     e.Graphics.DrawLines(checkPen, new PointF[]
                     {
-                        new PointF(boxRect.Left + 3F, boxRect.Top + 6.5F),
-                        new PointF(boxRect.Left + 5.6F, boxRect.Top + 9.2F),
-                        new PointF(boxRect.Left + 10.2F, boxRect.Top + 3.8F)
+                        new PointF(boxRect.Left + 3F * scale, boxRect.Top + 6.5F * scale),
+                        new PointF(boxRect.Left + 5.6F * scale, boxRect.Top + 9.2F * scale),
+                        new PointF(boxRect.Left + 10.2F * scale, boxRect.Top + 3.8F * scale)
                     });
                 }
             }
             else
             {
-                using (GraphicsPath path = UiUtils.CreateRoundedRect(boxRect, 3F))
+                using (GraphicsPath path = UiUtils.CreateRoundedRect(boxRect, 3F * scale))
                 using (SolidBrush brush = new SolidBrush(Theme.Input))
-                using (Pen pen = new Pen(Theme.BorderLight))
+                using (Pen pen = new Pen(Theme.BorderLight, scale))
                 {
                     e.Graphics.FillPath(brush, path);
                     e.Graphics.DrawPath(pen, path);
                 }
             }
 
-            Rectangle textRect = new Rectangle(20, 0, Width - 20, Height);
+            Rectangle textRect = new Rectangle((int)(20F * scale), 0,
+                Width - (int)(20F * scale), Height);
             TextRenderer.DrawText(e.Graphics, Text ?? string.Empty, Font, textRect, ForeColor,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
         }

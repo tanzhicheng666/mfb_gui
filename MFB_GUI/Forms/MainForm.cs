@@ -39,10 +39,11 @@ namespace Mfb.Gui.Forms
 
         public MainForm()
         {
+            AutoScaleMode = AutoScaleMode.Dpi;
             Text = "MFB Studio — STM32F103 Multi-Function Board Utility";
             ClientSize = new Size(1400, 800);
             MinimumSize = new Size(1220, 740);
-            StartPosition = FormStartPosition.CenterScreen;
+            StartPosition = FormStartPosition.Manual;
             BackColor = Theme.Background;
             Font = Theme.BaseFont;
             DoubleBuffered = true;
@@ -57,6 +58,31 @@ namespace Mfb.Gui.Forms
 
             RefreshPorts();
             UpdateConnectionUi(false, string.Empty);
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            // 界面按 96 DPI 的像素尺寸编写，启动时按当前 DPI 整体缩放一次，
+            // 避免系统对 DPI 不感知程序做位图拉伸导致发虚。
+            AutoScaleDimensions = new SizeF(96F, 96F);
+            base.OnLoad(e);
+            PerformAutoScale();
+            CenterOnScreen();
+        }
+
+        private void CenterOnScreen()
+        {
+            Rectangle area = Screen.FromControl(this).WorkingArea;
+            if (Width > area.Width)
+            {
+                Width = area.Width;
+            }
+            if (Height > area.Height)
+            {
+                Height = area.Height;
+            }
+            Location = new Point(area.Left + (area.Width - Width) / 2,
+                area.Top + (area.Height - Height) / 2);
         }
 
         protected override void OnHandleCreated(EventArgs e)
