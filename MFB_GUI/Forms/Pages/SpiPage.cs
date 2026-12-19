@@ -34,8 +34,10 @@ namespace Mfb.Gui.Pages
 
         // ---- Master ----
         private TextBox _txBox;
+        private TextBox _readLenBox;
         private TextBox _resultBox;
         private FlatButton _writeButton;
+        private FlatButton _readButton;
         private RichTextBox _txnLogBox;
         private Label _stateLabel;
 
@@ -331,16 +333,17 @@ namespace Mfb.Gui.Pages
             body.Dock = DockStyle.Fill;
             body.BackColor = Theme.Surface;
             body.ColumnCount = 1;
-            body.RowCount = 4;
+            body.RowCount = 5;
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             card.Controls.Add(body);
 
             Label title;
-            Panel header = CreateCardTitleBar("SPI 写（发送同时同步收 MISO）", Theme.Accent, out title);
+            Panel header = CreateCardTitleBar("SPI 写 / 读（发送同时同步收 MISO）", Theme.Accent, out title);
             body.Controls.Add(header, 0, 0);
 
             FlowLayoutPanel txFields = new FlowLayoutPanel();
@@ -351,10 +354,22 @@ namespace Mfb.Gui.Pages
             txFields.Padding = new Padding(0, 4, 0, 0);
             body.Controls.Add(txFields, 0, 1);
 
-            txFields.Controls.Add(CreateFieldLabel("发送数据(HEX，≤64B)"));
+            txFields.Controls.Add(CreateFieldLabel("发送数据(HEX，≤64B；读操作时先发命令/地址)"));
             _txBox = CreateInputBox("01 02 03 04", 360);
             _txBox.Margin = new Padding(0, 3, 0, 0);
             txFields.Controls.Add(_txBox);
+
+            FlowLayoutPanel readFields = new FlowLayoutPanel();
+            readFields.Dock = DockStyle.Fill;
+            readFields.BackColor = Theme.Surface;
+            readFields.FlowDirection = FlowDirection.LeftToRight;
+            readFields.WrapContents = false;
+            readFields.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(readFields, 0, 2);
+
+            readFields.Controls.Add(CreateFieldLabel("读长度（「读」在发送数据后追加的 0xFF 字节数）"));
+            _readLenBox = CreateInputBox("4", 60);
+            readFields.Controls.Add(_readLenBox);
 
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.Dock = DockStyle.Fill;
@@ -366,18 +381,25 @@ namespace Mfb.Gui.Pages
 
             _writeButton = new FlatButton();
             _writeButton.Text = "写";
-            _writeButton.ButtonStyle = FlatButtonStyle.Primary;
             _writeButton.Size = new Size(80, 28);
-            _writeButton.Margin = new Padding(0, 0, 0, 0);
+            _writeButton.Margin = new Padding(0, 0, 8, 0);
             _writeButton.Click += delegate { DoMasterWrite(); };
             buttons.Controls.Add(_writeButton);
+
+            _readButton = new FlatButton();
+            _readButton.Text = "读";
+            _readButton.ButtonStyle = FlatButtonStyle.Primary;
+            _readButton.Size = new Size(80, 28);
+            _readButton.Margin = new Padding(0, 0, 0, 0);
+            _readButton.Click += delegate { DoMasterRead(); };
+            buttons.Controls.Add(_readButton);
 
             Panel resultWrapper = new Panel();
             resultWrapper.Dock = DockStyle.Fill;
             resultWrapper.BackColor = Theme.SurfaceAlt;
             resultWrapper.Margin = new Padding(0, 4, 0, 0);
             resultWrapper.Padding = new Padding(8, 6, 8, 6);
-            body.Controls.Add(resultWrapper, 0, 3);
+            body.Controls.Add(resultWrapper, 0, 4);
             _resultBox = new TextBox();
             _resultBox.Dock = DockStyle.Fill;
             _resultBox.Multiline = true;
@@ -481,7 +503,7 @@ namespace Mfb.Gui.Pages
 
             Label title;
             Panel header = CreateCardTitleBar(
-                "寄存器文件（64 B · 命令 byte0: bit7=R/W, bits6..0=地址；读需 1 字节哑元）",
+                "寄存器文件（64 B · 写: 02 addr data… / 读: 03 addr 00 data…，地址自增）",
                 Theme.Green, out title);
 
             _regRefreshButton = new FlatButton();
@@ -709,6 +731,7 @@ namespace Mfb.Gui.Pages
             _masterPanel.Visible = (_role == MfbProtocol.SpiRoleMaster);
             _slavePanel.Visible = (_role == MfbProtocol.SpiRoleSlave);
             _writeButton.Enabled = spiMode;
+            _readButton.Enabled = spiMode;
             _regRefreshButton.Enabled = spiMode;
             _slaveRxClearButton.Enabled = spiMode;
             bool showSlave = (_role == MfbProtocol.SpiRoleSlave);
@@ -805,7 +828,7 @@ namespace Mfb.Gui.Pages
                 MfbProtocol.StatusText(state.LastError));
 
             _slaveStatusLabel.Text = string.Format(
-                "角色: 从机 (Slave) · CS(PB12) 边沿定界\r\n监听状态: {0}\r\n最近接收: {1} B · 累计: {2} B\r\n从机格式: 寄存器文件 (bit7=R/W, 7位地址) · 模式: {3}",
+                "角色: 从机 (Slave) · CS(PB12) 边沿定界\r\n监听状态: {0}\r\n最近接收: {1} B · 累计: {2} B\r\n从机格式: 寄存器文件 (02 写 / 03 读, 地址自增) · 模式: {3}",
                 state.Armed != 0 ? "监听中" : "未监听",
                 _slaveLastRxLen, _slaveRxTotal, modeName);
         }
@@ -899,6 +922,78 @@ namespace Mfb.Gui.Pages
                 string reason = MfbProtocol.StatusText(status);
                 SetResult("写入失败: " + reason);
                 AppendMasterTxn("WRITE", HexString(tx), "--", "FAIL: " + reason);
+            }
+        }
+
+        private void DoMasterRead()
+        {
+            if (!EnsureReady())
+            {
+                return;
+            }
+            string error;
+            int readLen;
+            if (!ParseLengthRange(_readLenBox.Text, 1, 64, out readLen, out error))
+            {
+                SetResult("输入错误: " + error);
+                AppendMasterTxn("READ", "--", "--", "输入错误: " + error);
+                return;
+            }
+            byte[] tx;
+            string rawTx = (_txBox.Text ?? string.Empty).Trim();
+            if (rawTx.Length == 0)
+            {
+                tx = new byte[0];
+            }
+            else if (!ParseHexBytesMax(rawTx, 64, out tx, out error))
+            {
+                SetResult("输入错误: " + error);
+                AppendMasterTxn("READ", "--", "--", "输入错误: " + error);
+                return;
+            }
+            if (tx.Length + readLen > 64)
+            {
+                error = string.Format("发送数据 {0} B + 读长度 {1} B 超过 64 B 单帧上限",
+                    tx.Length, readLen);
+                SetResult("输入错误: " + error);
+                AppendMasterTxn("READ", "--", "--", "输入错误: " + error);
+                return;
+            }
+
+            byte[] frame = new byte[tx.Length + readLen];
+            if (tx.Length > 0)
+            {
+                Array.Copy(tx, 0, frame, 0, tx.Length);
+            }
+            for (int index = tx.Length; index < frame.Length; index++)
+            {
+                frame[index] = 0xFF;
+            }
+
+            Stopwatch watch = Stopwatch.StartNew();
+            byte[] rx;
+            byte status = _mfb.SpiMasterXfer(frame, out rx);
+            watch.Stop();
+            if (status == MfbProtocol.StatusOk && rx != null)
+            {
+                byte[] readData = new byte[readLen];
+                Array.Copy(rx, tx.Length, readData, 0, readLen);
+                SetResult(string.Format("读取完成 (读回 {0} B，整帧 {1} B)\r\nTX: {2}\r\nRX 整帧: {3}\r\n读回数据: {4}\r\nASCII: {5}\r\n耗时 {6} ms",
+                    readLen, frame.Length,
+                    tx.Length > 0 ? HexString(tx) + " + " + readLen + "B 0xFF" : readLen + " B 0xFF",
+                    HexString(rx), HexString(readData), AsciiString(readData),
+                    watch.ElapsedMilliseconds));
+                AppendMasterTxn("READ",
+                    (tx.Length > 0 ? HexString(tx) + " + " : "") + readLen + "B FF",
+                    HexString(readData),
+                    "OK (" + watch.ElapsedMilliseconds + " ms)");
+            }
+            else
+            {
+                string reason = MfbProtocol.StatusText(status);
+                SetResult("读取失败: " + reason);
+                AppendMasterTxn("READ", (tx.Length > 0 ? HexString(tx) + " + " : "") + readLen + "B FF",
+                    "--", "FAIL: " + reason);
             }
         }
 
