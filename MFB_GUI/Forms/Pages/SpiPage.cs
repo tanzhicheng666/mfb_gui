@@ -34,6 +34,7 @@ namespace Mfb.Gui.Pages
 
         // ---- Master ----
         private TextBox _txBox;
+        private TextBox _readCmdBox;
         private TextBox _readLenBox;
         private TextBox _resultBox;
         private FlatButton _writeButton;
@@ -333,12 +334,11 @@ namespace Mfb.Gui.Pages
             body.Dock = DockStyle.Fill;
             body.BackColor = Theme.Surface;
             body.ColumnCount = 1;
-            body.RowCount = 5;
+            body.RowCount = 4;
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             card.Controls.Add(body);
 
@@ -346,45 +346,40 @@ namespace Mfb.Gui.Pages
             Panel header = CreateCardTitleBar("SPI 写 / 读（发送同时同步收 MISO）", Theme.Accent, out title);
             body.Controls.Add(header, 0, 0);
 
-            FlowLayoutPanel txFields = new FlowLayoutPanel();
-            txFields.Dock = DockStyle.Fill;
-            txFields.BackColor = Theme.Surface;
-            txFields.FlowDirection = FlowDirection.LeftToRight;
-            txFields.WrapContents = false;
-            txFields.Padding = new Padding(0, 4, 0, 0);
-            body.Controls.Add(txFields, 0, 1);
+            FlowLayoutPanel writeRow = new FlowLayoutPanel();
+            writeRow.Dock = DockStyle.Fill;
+            writeRow.BackColor = Theme.Surface;
+            writeRow.FlowDirection = FlowDirection.LeftToRight;
+            writeRow.WrapContents = false;
+            writeRow.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(writeRow, 0, 1);
 
-            txFields.Controls.Add(CreateFieldLabel("发送数据(HEX，≤64B；读操作时先发命令/地址)"));
+            writeRow.Controls.Add(CreateFieldLabel("写数据(HEX，≤64B)"));
             _txBox = CreateInputBox("01 02 03 04", 360);
-            _txBox.Margin = new Padding(0, 3, 0, 0);
-            txFields.Controls.Add(_txBox);
-
-            FlowLayoutPanel readFields = new FlowLayoutPanel();
-            readFields.Dock = DockStyle.Fill;
-            readFields.BackColor = Theme.Surface;
-            readFields.FlowDirection = FlowDirection.LeftToRight;
-            readFields.WrapContents = false;
-            readFields.Padding = new Padding(0, 4, 0, 0);
-            body.Controls.Add(readFields, 0, 2);
-
-            readFields.Controls.Add(CreateFieldLabel("读长度（「读」在发送数据后追加的 0xFF 字节数）"));
-            _readLenBox = CreateInputBox("4", 60);
-            readFields.Controls.Add(_readLenBox);
-
-            FlowLayoutPanel buttons = new FlowLayoutPanel();
-            buttons.Dock = DockStyle.Fill;
-            buttons.BackColor = Theme.Surface;
-            buttons.FlowDirection = FlowDirection.LeftToRight;
-            buttons.WrapContents = false;
-            buttons.Padding = new Padding(0, 4, 0, 0);
-            body.Controls.Add(buttons, 0, 3);
+            _txBox.Margin = new Padding(0, 3, 12, 0);
+            writeRow.Controls.Add(_txBox);
 
             _writeButton = new FlatButton();
             _writeButton.Text = "写";
             _writeButton.Size = new Size(80, 28);
-            _writeButton.Margin = new Padding(0, 0, 8, 0);
+            _writeButton.Margin = new Padding(0, 0, 0, 0);
             _writeButton.Click += delegate { DoMasterWrite(); };
-            buttons.Controls.Add(_writeButton);
+            writeRow.Controls.Add(_writeButton);
+
+            FlowLayoutPanel readRow = new FlowLayoutPanel();
+            readRow.Dock = DockStyle.Fill;
+            readRow.BackColor = Theme.Surface;
+            readRow.FlowDirection = FlowDirection.LeftToRight;
+            readRow.WrapContents = false;
+            readRow.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(readRow, 0, 2);
+
+            readRow.Controls.Add(CreateFieldLabel("读命令/地址(HEX，含器件哑元)"));
+            _readCmdBox = CreateInputBox("03 00 FF", 220);
+            readRow.Controls.Add(_readCmdBox);
+            readRow.Controls.Add(CreateFieldLabel("读长度"));
+            _readLenBox = CreateInputBox("4", 50);
+            readRow.Controls.Add(_readLenBox);
 
             _readButton = new FlatButton();
             _readButton.Text = "读";
@@ -392,14 +387,14 @@ namespace Mfb.Gui.Pages
             _readButton.Size = new Size(80, 28);
             _readButton.Margin = new Padding(0, 0, 0, 0);
             _readButton.Click += delegate { DoMasterRead(); };
-            buttons.Controls.Add(_readButton);
+            readRow.Controls.Add(_readButton);
 
             Panel resultWrapper = new Panel();
             resultWrapper.Dock = DockStyle.Fill;
             resultWrapper.BackColor = Theme.SurfaceAlt;
             resultWrapper.Margin = new Padding(0, 4, 0, 0);
             resultWrapper.Padding = new Padding(8, 6, 8, 6);
-            body.Controls.Add(resultWrapper, 0, 4);
+            body.Controls.Add(resultWrapper, 0, 3);
             _resultBox = new TextBox();
             _resultBox.Dock = DockStyle.Fill;
             _resultBox.Multiline = true;
@@ -940,7 +935,7 @@ namespace Mfb.Gui.Pages
                 return;
             }
             byte[] tx;
-            string rawTx = (_txBox.Text ?? string.Empty).Trim();
+            string rawTx = (_readCmdBox.Text ?? string.Empty).Trim();
             if (rawTx.Length == 0)
             {
                 tx = new byte[0];
@@ -953,7 +948,7 @@ namespace Mfb.Gui.Pages
             }
             if (tx.Length + readLen > 64)
             {
-                error = string.Format("发送数据 {0} B + 读长度 {1} B 超过 64 B 单帧上限",
+                error = string.Format("读命令/地址 {0} B + 读长度 {1} B 超过 64 B 单帧上限",
                     tx.Length, readLen);
                 SetResult("输入错误: " + error);
                 AppendMasterTxn("READ", "--", "--", "输入错误: " + error);
