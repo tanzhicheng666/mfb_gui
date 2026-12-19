@@ -571,7 +571,7 @@ namespace Mfb.Gui.Pages
             card.Padding = new Padding(14, 10, 14, 12);
 
             Label title;
-            Panel header = CreateCardTitleBar("寄存器文件（64 B · 16 位指针，写后自增）", Theme.Green, out title);
+            Panel header = CreateCardTitleBar("寄存器文件（64 B · 8 位指针，写后自增）", Theme.Green, out title);
 
             _regRefreshButton = new FlatButton();
             _regRefreshButton.Text = "刷新";
@@ -895,7 +895,7 @@ namespace Mfb.Gui.Pages
             }
 
             _slaveStatusLabel.Text = string.Format(
-                "本机地址: 0x{0:X2}  ·  速率: {1}\r\n监听状态: {2}\r\n最近接收: {3} B  ·  累计: {4} B\r\n寄存器: 64 B · 16 位指针（STOP 复位）",
+                "本机地址: 0x{0:X2}  ·  速率: {1}\r\n监听状态: {2}\r\n最近接收: {3} B  ·  累计: {4} B\r\n寄存器: 64 B · 8 位指针（STOP 复位）",
                 state.OwnAddr7, speedName,
                 state.Listening != 0 ? "监听中" : "未监听",
                 _slaveLastRxLen, _slaveRxTotal);

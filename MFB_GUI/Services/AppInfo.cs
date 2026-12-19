@@ -8,7 +8,7 @@ namespace Mfb.Gui.Services
     /// </summary>
     public static class AppInfo
     {
-        public const string GuiVersion = "0.2.0";
+        public const string GuiVersion = "0.2.1";
 
         public static string GuiVersionText
         {
