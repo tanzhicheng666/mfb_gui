@@ -32,8 +32,8 @@ namespace Mfb.Gui.Controls
             _grid.AllowUserToResizeColumns = false;
             _grid.RowHeadersVisible = false;
             _grid.ColumnHeadersVisible = true;
-            _grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
-            _grid.ColumnHeadersHeight = 24;
+            /* 表头高度随字体/DPI 自动适应，避免 200% DPI 下“地址 / 值 (HEX)”被裁掉 */
+            _grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
             _grid.BackgroundColor = Theme.SurfaceAlt;
             _grid.BorderStyle = BorderStyle.None;
             _grid.EnableHeadersVisualStyles = false;
@@ -48,13 +48,16 @@ namespace Mfb.Gui.Controls
             _grid.ColumnHeadersDefaultCellStyle.ForeColor = Theme.SurfaceTextDim;
             _grid.ColumnHeadersDefaultCellStyle.Font = Theme.SmallFontBold;
             _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Theme.Surface;
+            _grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(4, 3, 4, 3);
+            _grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
 
             _grid.DefaultCellStyle.BackColor = Theme.SurfaceAlt;
             _grid.DefaultCellStyle.ForeColor = Theme.SurfaceText;
             _grid.DefaultCellStyle.SelectionBackColor = Theme.Accent;
             _grid.DefaultCellStyle.SelectionForeColor = Color.FromArgb(8, 19, 29);
             _grid.DefaultCellStyle.Font = Theme.MonoSmallFont;
-            _grid.RowTemplate.Height = 22;
+            int rowHeight = System.Math.Max(22, Theme.MonoSmallFont.Height + 10);
+            _grid.RowTemplate.Height = rowHeight;
 
             DataGridViewTextBoxColumn addrColumn = new DataGridViewTextBoxColumn();
             addrColumn.HeaderText = "地址";
@@ -78,7 +81,7 @@ namespace Mfb.Gui.Controls
                 _values[index] = 0xFF;
                 _grid.Rows[index].Cells[0].Value = index.ToString("X2");
                 _grid.Rows[index].Cells[1].Value = "FF";
-                _grid.Rows[index].Height = 22;
+                _grid.Rows[index].Height = rowHeight;
             }
 
             _grid.CellEndEdit += OnCellEndEdit;

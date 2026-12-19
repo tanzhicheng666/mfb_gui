@@ -42,13 +42,8 @@ namespace Mfb.Gui.Pages
         // ---- Slave ----
         private Label _slaveStatusLabel;
         private RichTextBox _slaveRxBox;
-        private TextBox _slaveTxBox;
-        private FlatButton _slaveTxButton;
         private FlatButton _slaveRxClearButton;
         private RichTextBox _eventLogBox;
-        private Label _slaveModeLabel;
-        private ComboBox _slaveModeCombo;
-        private Label _slaveTxTitleLabel;
         private RegisterGrid _slaveRegGrid;
         private FlatButton _regRefreshButton;
 
@@ -69,7 +64,6 @@ namespace Mfb.Gui.Pages
         private FlatButton _w25qEraseButton;
 
         private byte _role = MfbProtocol.SpiRoleMaster;
-        private byte _slaveMode = MfbProtocol.SpiSlaveModeRaw;
         private int _slaveRxTotal;
         private int _slaveLastRxLen;
         private bool _pendingRxValid;
@@ -250,20 +244,6 @@ namespace Mfb.Gui.Pages
             _firstBitCombo.Items.AddRange(new object[] { "MSB first", "LSB first" });
             _firstBitCombo.SelectedIndex = 0;
             flow.Controls.Add(_firstBitCombo);
-
-            _slaveModeLabel = CreateFieldLabel("从机格式");
-            flow.Controls.Add(_slaveModeLabel);
-            _slaveModeCombo = new ComboBox();
-            _slaveModeCombo.DropDownStyle = ComboBoxStyle.DropDownList;
-            _slaveModeCombo.FlatStyle = FlatStyle.Flat;
-            _slaveModeCombo.BackColor = Theme.SurfaceAlt;
-            _slaveModeCombo.ForeColor = Theme.SurfaceText;
-            _slaveModeCombo.Font = Theme.BaseFont;
-            _slaveModeCombo.Width = 150;
-            _slaveModeCombo.Margin = new Padding(0, 0, 10, 0);
-            _slaveModeCombo.Items.AddRange(new object[] { "原始应答缓冲", "寄存器 (命令+地址)" });
-            _slaveModeCombo.SelectedIndex = 0;
-            flow.Controls.Add(_slaveModeCombo);
 
             _deviceLabel = CreateFieldLabel("功能");
             flow.Controls.Add(_deviceLabel);
@@ -499,7 +479,10 @@ namespace Mfb.Gui.Pages
             card.Margin = new Padding(0);
             card.Padding = new Padding(14, 10, 14, 12);
 
-            Panel header = CreateCardTitleBar("应答数据", Theme.Green, out _slaveTxTitleLabel);
+            Label title;
+            Panel header = CreateCardTitleBar(
+                "寄存器文件（64 B · 命令 byte0: bit7=R/W, bits6..0=地址；读需 1 字节哑元）",
+                Theme.Green, out title);
 
             _regRefreshButton = new FlatButton();
             _regRefreshButton.Text = "刷新";
@@ -511,37 +494,14 @@ namespace Mfb.Gui.Pages
             };
             header.Controls.Add(_regRefreshButton);
 
-            _slaveTxButton = new FlatButton();
-            _slaveTxButton.Text = "更新应答数据";
-            _slaveTxButton.ButtonStyle = FlatButtonStyle.Primary;
-            _slaveTxButton.Size = new Size(104, 24);
-            _slaveTxButton.Dock = DockStyle.Right;
-            _slaveTxButton.Click += delegate
-            {
-                UpdateSlaveTx();
-            };
-            header.Controls.Add(_slaveTxButton);
-
             Panel wrapper = new Panel();
             wrapper.Dock = DockStyle.Fill;
             wrapper.BackColor = Theme.SurfaceAlt;
             wrapper.Margin = new Padding(0, 2, 0, 0);
-            wrapper.Padding = new Padding(8, 6, 8, 6);
-
-            _slaveTxBox = new TextBox();
-            _slaveTxBox.Dock = DockStyle.Fill;
-            _slaveTxBox.Multiline = true;
-            _slaveTxBox.BorderStyle = BorderStyle.None;
-            _slaveTxBox.BackColor = Theme.SurfaceAlt;
-            _slaveTxBox.ForeColor = Theme.SurfaceText;
-            _slaveTxBox.Font = Theme.MonoFont;
-            _slaveTxBox.ScrollBars = ScrollBars.Vertical;
-            _slaveTxBox.Text = "01 02 03 04";
-            wrapper.Controls.Add(_slaveTxBox);
+            wrapper.Padding = new Padding(0);
 
             _slaveRegGrid = new RegisterGrid();
             _slaveRegGrid.Dock = DockStyle.Fill;
-            _slaveRegGrid.Visible = false;
             _slaveRegGrid.ValueEdited += OnSlaveRegEdited;
             wrapper.Controls.Add(_slaveRegGrid);
 
@@ -749,13 +709,9 @@ namespace Mfb.Gui.Pages
             _masterPanel.Visible = (_role == MfbProtocol.SpiRoleMaster);
             _slavePanel.Visible = (_role == MfbProtocol.SpiRoleSlave);
             _writeButton.Enabled = spiMode;
-            _slaveTxButton.Enabled = spiMode;
             _regRefreshButton.Enabled = spiMode;
             _slaveRxClearButton.Enabled = spiMode;
             bool showSlave = (_role == MfbProtocol.SpiRoleSlave);
-            _slaveModeLabel.Visible = showSlave;
-            _slaveModeCombo.Visible = showSlave;
-            _slaveModeCombo.Enabled = spiMode && showSlave;
             _deviceLabel.Visible = !showSlave;
             _deviceCombo.Visible = !showSlave;
             _deviceCombo.Enabled = spiMode && !showSlave;
@@ -767,7 +723,6 @@ namespace Mfb.Gui.Pages
 
             UpdateRoleButtons();
             UpdateMasterModeUi();
-            UpdateSlaveModeUi();
             LayoutHeader();
         }
 
@@ -824,15 +779,9 @@ namespace Mfb.Gui.Pages
             {
                 _firstBitCombo.SelectedIndex = state.FirstBit;
             }
-            _slaveMode = state.SlaveMode;
-            if (_slaveMode < _slaveModeCombo.Items.Count)
-            {
-                _slaveModeCombo.SelectedIndex = _slaveMode;
-            }
             UpdateEnableState(_mfb.Info);
             UpdateStateLabels(state);
-            if (state.Role == MfbProtocol.SpiRoleSlave &&
-                _slaveMode == MfbProtocol.SpiSlaveModeReg)
+            if (state.Role == MfbProtocol.SpiRoleSlave)
             {
                 RefreshSlaveRegs();
             }
@@ -855,12 +804,10 @@ namespace Mfb.Gui.Pages
                 roleName, modeName, prescName, bitName, csName,
                 MfbProtocol.StatusText(state.LastError));
 
-            string slaveModeName = (state.SlaveMode == MfbProtocol.SpiSlaveModeReg) ?
-                "寄存器 (bit7=R/W, 7位地址)" : "原始应答缓冲";
             _slaveStatusLabel.Text = string.Format(
-                "角色: 从机 (Slave) · CS(PB12) 边沿定界\r\n监听状态: {0}\r\n最近接收: {1} B · 累计: {2} B\r\n从机格式: {3} · 模式: {4}",
+                "角色: 从机 (Slave) · CS(PB12) 边沿定界\r\n监听状态: {0}\r\n最近接收: {1} B · 累计: {2} B\r\n从机格式: 寄存器文件 (bit7=R/W, 7位地址) · 模式: {3}",
                 state.Armed != 0 ? "监听中" : "未监听",
-                _slaveLastRxLen, _slaveRxTotal, slaveModeName, modeName);
+                _slaveLastRxLen, _slaveRxTotal, modeName);
         }
 
         private void ChangeRole(byte role)
@@ -879,6 +826,10 @@ namespace Mfb.Gui.Pages
                 UpdateEnableState(_mfb.Info);
                 AppendActiveLog("切换角色失败: " + MfbProtocol.StatusText(status));
                 return;
+            }
+            if (role == MfbProtocol.SpiRoleSlave)
+            {
+                _mfb.SpiSlaveSetMode(MfbProtocol.SpiSlaveModeReg);
             }
             RefreshState();
         }
@@ -900,8 +851,7 @@ namespace Mfb.Gui.Pages
             }
             if (_role == MfbProtocol.SpiRoleSlave)
             {
-                byte slaveMode = (byte)_slaveModeCombo.SelectedIndex;
-                status = _mfb.SpiSlaveSetMode(slaveMode);
+                status = _mfb.SpiSlaveSetMode(MfbProtocol.SpiSlaveModeReg);
                 if (status != MfbProtocol.StatusOk)
                 {
                     AppendActiveLog("应用从机格式失败: " + MfbProtocol.StatusText(status));
@@ -954,29 +904,6 @@ namespace Mfb.Gui.Pages
 
         // ================= 从机操作 =================
 
-        private void UpdateSlaveTx()
-        {
-            if (!EnsureReady())
-            {
-                return;
-            }
-            byte[] data;
-            string error;
-            if (!ParseHexBytes(_slaveTxBox.Text, out data, out error))
-            {
-                AppendActiveLog("应答数据错误: " + error);
-                return;
-            }
-            byte status = _mfb.SpiSlaveSetTx(data);
-            if (status != MfbProtocol.StatusOk)
-            {
-                AppendActiveLog("更新应答数据失败: " + MfbProtocol.StatusText(status));
-                return;
-            }
-            AppendActiveLog("应答数据已更新 (" + data.Length + " B): " + HexString(data));
-            RefreshState();
-        }
-
         private void OnSlaveRegEdited(int index, byte value)
         {
             if (!EnsureReady())
@@ -993,8 +920,7 @@ namespace Mfb.Gui.Pages
 
         private void RefreshSlaveRegs()
         {
-            if (!EnsureReady() || _role != MfbProtocol.SpiRoleSlave ||
-                _slaveMode != MfbProtocol.SpiSlaveModeReg)
+            if (!EnsureReady() || _role != MfbProtocol.SpiRoleSlave)
             {
                 return;
             }
@@ -1003,30 +929,6 @@ namespace Mfb.Gui.Pages
             if (status == MfbProtocol.StatusOk && data != null)
             {
                 _slaveRegGrid.LoadValues(data);
-            }
-        }
-
-        private void UpdateSlaveModeUi()
-        {
-            if (_slaveTxTitleLabel == null)
-            {
-                return;
-            }
-            if (_slaveMode == MfbProtocol.SpiSlaveModeReg)
-            {
-                _slaveTxTitleLabel.Text = "寄存器文件（64 B · 命令 byte0: bit7=R/W, bits6..0=地址；读需 1 字节哑元）";
-                _slaveTxBox.Visible = false;
-                _slaveRegGrid.Visible = true;
-                _slaveTxButton.Visible = false;
-                _regRefreshButton.Visible = true;
-            }
-            else
-            {
-                _slaveTxTitleLabel.Text = "应答数据（CS 帧内从第 0 字节起，HEX，≤64 字节）";
-                _slaveTxBox.Visible = true;
-                _slaveRegGrid.Visible = false;
-                _slaveTxButton.Visible = true;
-                _regRefreshButton.Visible = false;
             }
         }
 
