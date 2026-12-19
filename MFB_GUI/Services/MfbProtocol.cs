@@ -29,6 +29,8 @@ namespace Mfb.Gui.Services
         public const byte CmdI2cSlaveClearRx = 0x31;
         public const byte CmdI2cEvent = 0x32;
         public const byte CmdI2cGetRx = 0x33;
+        public const byte CmdI2cSlaveSetMem = 0x34;
+        public const byte CmdI2cSlaveGetMem = 0x35;
         public const byte CmdUartTx = 0x40;
         public const byte CmdUartRx = 0x41;
         public const byte CmdSpiGetState = 0x50;
@@ -39,6 +41,9 @@ namespace Mfb.Gui.Services
         public const byte CmdSpiSlaveClearRx = 0x71;
         public const byte CmdSpiEvent = 0x72;
         public const byte CmdSpiGetRx = 0x73;
+        public const byte CmdSpiSlaveSetMode = 0x74;
+        public const byte CmdSpiSlaveSetMem = 0x75;
+        public const byte CmdSpiSlaveGetMem = 0x76;
 
         // ---- 模式 ----
         public const byte ModeUart = 0;
@@ -68,6 +73,16 @@ namespace Mfb.Gui.Services
         public const byte SpiEventRxDone = 1;
         public const byte SpiEventTxDone = 2;
         public const byte SpiEventError = 3;
+
+        // ---- SPI 从机应答模式 ----
+        public const byte SpiSlaveModeRaw = 0;
+        public const byte SpiSlaveModeReg = 1;
+
+        public static readonly string[] SpiSlaveModeNames =
+        {
+            "原始应答缓冲",
+            "寄存器 (命令+地址)"
+        };
 
         // ---- SPI 位序 ----
         public const byte SpiFirstBitMsb = 0;

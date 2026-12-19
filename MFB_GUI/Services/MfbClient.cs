@@ -53,6 +53,7 @@ namespace Mfb.Gui.Services
         public byte FirstBit { get; set; }
         public byte Armed { get; set; }
         public byte LastError { get; set; }
+        public byte SlaveMode { get; set; }
     }
 
     /// <summary>
@@ -436,6 +437,7 @@ namespace Mfb.Gui.Services
             state.FirstBit = resp[4];
             state.Armed = resp[5];
             state.LastError = resp[6];
+            state.SlaveMode = (resp.Length >= 8) ? resp[7] : MfbProtocol.SpiSlaveModeRaw;
             return status;
         }
 
@@ -523,6 +525,83 @@ namespace Mfb.Gui.Services
             {
                 Array.Copy(resp, 2, data, 0, length);
             }
+            return status;
+        }
+
+        /// <summary>
+        /// 写 I2C 从机寄存器文件（offset 0..63，最多写到 63）。
+        /// </summary>
+        public byte I2cSlaveSetMem(byte offset, byte[] data)
+        {
+            if (data == null || data.Length == 0 || offset >= 64 ||
+                offset + data.Length > 64)
+            {
+                return MfbProtocol.StatusInvalidParam;
+            }
+            byte[] payload = new byte[1 + data.Length];
+            payload[0] = offset;
+            Array.Copy(data, 0, payload, 1, data.Length);
+            byte[] resp = SendCommand(MfbProtocol.CmdI2cSlaveSetMem, payload, 400);
+            return GetStatus(resp);
+        }
+
+        /// <summary>
+        /// 读取 I2C 从机 64 字节寄存器文件。
+        /// </summary>
+        public byte I2cSlaveGetMem(out byte[] data)
+        {
+            data = null;
+            byte[] resp = SendCommand(MfbProtocol.CmdI2cSlaveGetMem, new byte[0], 400);
+            byte status = GetStatus(resp);
+            if (status != MfbProtocol.StatusOk || resp.Length < 65)
+            {
+                return status == MfbProtocol.StatusOk ? MfbProtocol.StatusCommError : status;
+            }
+            data = new byte[64];
+            Array.Copy(resp, 1, data, 0, 64);
+            return status;
+        }
+
+        /// <summary>
+        /// 设置 SPI 从机应答模式（原始缓冲 / 寄存器模式）。
+        /// </summary>
+        public byte SpiSlaveSetMode(byte mode)
+        {
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiSlaveSetMode, new byte[] { mode }, 400);
+            return GetStatus(resp);
+        }
+
+        /// <summary>
+        /// 写 SPI 从机寄存器文件（offset 0..63）。
+        /// </summary>
+        public byte SpiSlaveSetMem(byte offset, byte[] data)
+        {
+            if (data == null || data.Length == 0 || offset >= 64 ||
+                offset + data.Length > 64)
+            {
+                return MfbProtocol.StatusInvalidParam;
+            }
+            byte[] payload = new byte[1 + data.Length];
+            payload[0] = offset;
+            Array.Copy(data, 0, payload, 1, data.Length);
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiSlaveSetMem, payload, 400);
+            return GetStatus(resp);
+        }
+
+        /// <summary>
+        /// 读取 SPI 从机 64 字节寄存器文件。
+        /// </summary>
+        public byte SpiSlaveGetMem(out byte[] data)
+        {
+            data = null;
+            byte[] resp = SendCommand(MfbProtocol.CmdSpiSlaveGetMem, new byte[0], 400);
+            byte status = GetStatus(resp);
+            if (status != MfbProtocol.StatusOk || resp.Length < 65)
+            {
+                return status == MfbProtocol.StatusOk ? MfbProtocol.StatusCommError : status;
+            }
+            data = new byte[64];
+            Array.Copy(resp, 1, data, 0, 64);
             return status;
         }
 

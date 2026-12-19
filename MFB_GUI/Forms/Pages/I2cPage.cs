@@ -50,8 +50,8 @@ namespace Mfb.Gui.Pages
         // ---- Slave ----
         private Label _slaveStatusLabel;
         private RichTextBox _slaveRxBox;
-        private TextBox _slaveTxBox;
-        private FlatButton _slaveTxButton;
+        private RegisterGrid _slaveRegGrid;
+        private FlatButton _regRefreshButton;
         private FlatButton _slaveRxClearButton;
         private RichTextBox _eventLogBox;
 
@@ -62,7 +62,31 @@ namespace Mfb.Gui.Pages
         private byte _role = MfbProtocol.I2cRoleMaster;
         private int _slaveRxTotal;
         private int _slaveLastRxLen;
-        private int _slaveTxLen;
+
+        // ---- 主机器件模板 ----
+        private Label _deviceLabel;
+        private ComboBox _deviceCombo;
+        private Panel _leftHost;
+        private Panel _rawPanel;
+        private Panel _eepromPanel;
+        private Panel _bqPanel;
+        private TextBox _eepAddrBox;
+        private ComboBox _eepWidthCombo;
+        private TextBox _eepPageBox;
+        private TextBox _eepStartBox;
+        private TextBox _eepLenBox;
+        private TextBox _eepDataBox;
+        private TextBox _eepromResultBox;
+        private FlatButton _eepromReadButton;
+        private FlatButton _eepromWriteButton;
+        private TextBox _bqAddrBox;
+        private TextBox _bqRegBox;
+        private TextBox _bqLenBox;
+        private TextBox _bqDataBox;
+        private TextBox _bqResultBox;
+        private DarkCheckBox _bqWriteAllow;
+        private FlatButton _bqReadButton;
+        private FlatButton _bqWriteButton;
 
         // 从机事务聚合：ADDR_WRITE/RX_DONE/ADDR_READ/TX_DONE 合成一条记录
         private bool _slaveTxnPending;
@@ -234,6 +258,21 @@ namespace Mfb.Gui.Pages
             _ownAddrBox.Margin = new Padding(0, 0, 10, 0);
             flow.Controls.Add(_ownAddrBox);
 
+            _deviceLabel = CreateFieldLabel("功能");
+            flow.Controls.Add(_deviceLabel);
+            _deviceCombo = new ComboBox();
+            _deviceCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+            _deviceCombo.FlatStyle = FlatStyle.Flat;
+            _deviceCombo.BackColor = Theme.SurfaceAlt;
+            _deviceCombo.ForeColor = Theme.SurfaceText;
+            _deviceCombo.Font = Theme.BaseFont;
+            _deviceCombo.Width = 176;
+            _deviceCombo.Margin = new Padding(0, 0, 10, 0);
+            _deviceCombo.Items.AddRange(new object[] { "原始调试", "器件: AT24Cxx EEPROM", "器件: BQ76952 AFE" });
+            _deviceCombo.SelectedIndex = 0;
+            _deviceCombo.SelectedIndexChanged += delegate { UpdateMasterModeUi(); };
+            flow.Controls.Add(_deviceCombo);
+
             _applyConfigButton = new FlatButton();
             _applyConfigButton.Text = "应用";
             _applyConfigButton.ButtonStyle = FlatButtonStyle.Primary;
@@ -268,7 +307,22 @@ namespace Mfb.Gui.Pages
             left.RowStyles.Add(new RowStyle(SizeType.Percent, 31F));
             left.RowStyles.Add(new RowStyle(SizeType.Percent, 69F));
             left.Controls.Add(CreateScanCard(), 0, 0);
-            left.Controls.Add(CreateTransactionCard(), 0, 1);
+
+            _leftHost = new Panel();
+            _leftHost.Dock = DockStyle.Fill;
+            _leftHost.BackColor = Theme.Background;
+            _rawPanel = CreateTransactionCard();
+            _rawPanel.Dock = DockStyle.Fill;
+            _eepromPanel = CreateEepromCard();
+            _eepromPanel.Dock = DockStyle.Fill;
+            _eepromPanel.Visible = false;
+            _bqPanel = CreateBqCard();
+            _bqPanel.Dock = DockStyle.Fill;
+            _bqPanel.Visible = false;
+            _leftHost.Controls.Add(_rawPanel);
+            _leftHost.Controls.Add(_eepromPanel);
+            _leftHost.Controls.Add(_bqPanel);
+            left.Controls.Add(_leftHost, 0, 1);
             panel.Controls.Add(left, 0, 0);
 
             TableLayoutPanel right = new TableLayoutPanel();
@@ -517,35 +571,28 @@ namespace Mfb.Gui.Pages
             card.Padding = new Padding(14, 10, 14, 12);
 
             Label title;
-            Panel header = CreateCardTitleBar("应答数据（寄存器 0 起，HEX，≤64 字节）", Theme.Green, out title);
+            Panel header = CreateCardTitleBar("寄存器文件（64 B · 16 位指针，写后自增）", Theme.Green, out title);
 
-            _slaveTxButton = new FlatButton();
-            _slaveTxButton.Text = "更新应答数据";
-            _slaveTxButton.ButtonStyle = FlatButtonStyle.Primary;
-            _slaveTxButton.Size = new Size(104, 24);
-            _slaveTxButton.Dock = DockStyle.Right;
-            _slaveTxButton.Click += delegate
+            _regRefreshButton = new FlatButton();
+            _regRefreshButton.Text = "刷新";
+            _regRefreshButton.Size = new Size(56, 24);
+            _regRefreshButton.Dock = DockStyle.Right;
+            _regRefreshButton.Click += delegate
             {
-                UpdateSlaveTx();
+                RefreshSlaveRegs();
             };
-            header.Controls.Add(_slaveTxButton);
+            header.Controls.Add(_regRefreshButton);
 
             Panel wrapper = new Panel();
             wrapper.Dock = DockStyle.Fill;
             wrapper.BackColor = Theme.SurfaceAlt;
             wrapper.Margin = new Padding(0, 2, 0, 0);
-            wrapper.Padding = new Padding(8, 6, 8, 6);
+            wrapper.Padding = new Padding(0);
 
-            _slaveTxBox = new TextBox();
-            _slaveTxBox.Dock = DockStyle.Fill;
-            _slaveTxBox.Multiline = true;
-            _slaveTxBox.BorderStyle = BorderStyle.None;
-            _slaveTxBox.BackColor = Theme.SurfaceAlt;
-            _slaveTxBox.ForeColor = Theme.SurfaceText;
-            _slaveTxBox.Font = Theme.MonoFont;
-            _slaveTxBox.ScrollBars = ScrollBars.Vertical;
-            _slaveTxBox.Text = "01 02 03 04";
-            wrapper.Controls.Add(_slaveTxBox);
+            _slaveRegGrid = new RegisterGrid();
+            _slaveRegGrid.Dock = DockStyle.Fill;
+            _slaveRegGrid.ValueEdited += OnSlaveRegEdited;
+            wrapper.Controls.Add(_slaveRegGrid);
 
             card.Controls.Add(wrapper);
             card.Controls.Add(header);
@@ -648,8 +695,8 @@ namespace Mfb.Gui.Pages
             left.RowCount = 3;
             left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             left.RowStyles.Add(new RowStyle(SizeType.Percent, 24F));
-            left.RowStyles.Add(new RowStyle(SizeType.Percent, 46F));
-            left.RowStyles.Add(new RowStyle(SizeType.Percent, 30F));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 34F));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 42F));
             left.Controls.Add(CreateSlavePanel_StatusCard(), 0, 0);
             left.Controls.Add(CreateSlaveRxCard(), 0, 1);
             left.Controls.Add(CreateSlaveTxCard(), 0, 2);
@@ -756,10 +803,19 @@ namespace Mfb.Gui.Pages
             _writeButton.Enabled = i2cMode;
             _readButton.Enabled = i2cMode;
             _writeReadButton.Enabled = i2cMode;
-            _slaveTxButton.Enabled = i2cMode;
+            _regRefreshButton.Enabled = i2cMode;
             _slaveRxClearButton.Enabled = i2cMode;
+            bool showDevice = (_role == MfbProtocol.I2cRoleMaster);
+            _deviceLabel.Visible = showDevice;
+            _deviceCombo.Visible = showDevice;
+            _deviceCombo.Enabled = i2cMode && showDevice;
+            _eepromReadButton.Enabled = i2cMode;
+            _eepromWriteButton.Enabled = i2cMode;
+            _bqReadButton.Enabled = i2cMode;
+            _bqWriteButton.Enabled = i2cMode;
 
             UpdateRoleButtons();
+            UpdateMasterModeUi();
             LayoutHeader();
         }
 
@@ -808,6 +864,10 @@ namespace Mfb.Gui.Pages
             _ownAddrBox.Text = "0x" + state.OwnAddr7.ToString("X2");
             UpdateEnableState(_mfb.Info);
             UpdateStateLabels(state);
+            if (state.Role == MfbProtocol.I2cRoleSlave)
+            {
+                RefreshSlaveRegs();
+            }
         }
 
         private void UpdateStateLabels(I2cState state)
@@ -835,10 +895,10 @@ namespace Mfb.Gui.Pages
             }
 
             _slaveStatusLabel.Text = string.Format(
-                "本机地址: 0x{0:X2}  ·  速率: {1}\r\n监听状态: {2}\r\n最近接收: {3} B  ·  累计: {4} B\r\n应答长度: {5} B",
+                "本机地址: 0x{0:X2}  ·  速率: {1}\r\n监听状态: {2}\r\n最近接收: {3} B  ·  累计: {4} B\r\n寄存器: 64 B · 16 位指针（STOP 复位）",
                 state.OwnAddr7, speedName,
                 state.Listening != 0 ? "监听中" : "未监听",
-                _slaveLastRxLen, _slaveRxTotal, _slaveTxLen);
+                _slaveLastRxLen, _slaveRxTotal);
         }
 
         private void ChangeRole(byte role)
@@ -1087,31 +1147,31 @@ namespace Mfb.Gui.Pages
 
         // ================= 从机操作 =================
 
-        private void UpdateSlaveTx()
+        private void OnSlaveRegEdited(int index, byte value)
         {
             if (!EnsureReady())
             {
                 return;
             }
-            byte[] data;
-            string error;
-            if (!ParseHexBytes(_slaveTxBox.Text, out data, out error))
-            {
-                AppendEventLine("应答数据错误: " + error);
-                return;
-            }
-            byte status = _mfb.I2cSlaveSetTx(data);
+            byte status = _mfb.I2cSlaveSetMem((byte)index, new byte[] { value });
             if (status != MfbProtocol.StatusOk)
             {
-                AppendEventLine("更新应答数据失败: " + MfbProtocol.StatusText(status));
+                AppendEventLine(string.Format("写寄存器 0x{0:X2} 失败: {1}",
+                    index, MfbProtocol.StatusText(status)));
+            }
+        }
+
+        private void RefreshSlaveRegs()
+        {
+            if (!EnsureReady() || _role != MfbProtocol.I2cRoleSlave)
+            {
                 return;
             }
-            _slaveTxLen = data.Length;
-            AppendEventLine("应答数据已更新 (" + data.Length + " B): " + HexString(data));
-            I2cState state;
-            if (_mfb.I2cGetState(out state) == MfbProtocol.StatusOk && state != null)
+            byte[] data;
+            byte status = _mfb.I2cSlaveGetMem(out data);
+            if (status == MfbProtocol.StatusOk && data != null)
             {
-                UpdateStateLabels(state);
+                _slaveRegGrid.LoadValues(data);
             }
         }
 
@@ -1204,6 +1264,7 @@ namespace Mfb.Gui.Pages
                             _slaveTxnTimer.Start();
                         }
                         RefreshSlaveStatusOnly();
+                        RefreshSlaveRegs();
                     }
                     break;
 
@@ -1280,6 +1341,442 @@ namespace Mfb.Gui.Pages
             }
         }
 
+        // ================= 器件模板（主机） =================
+
+        private void UpdateMasterModeUi()
+        {
+            if (_leftHost == null || _deviceCombo == null)
+            {
+                return;
+            }
+            int mode = _deviceCombo.SelectedIndex;
+            _rawPanel.Visible = (mode == 0);
+            _eepromPanel.Visible = (mode == 1);
+            _bqPanel.Visible = (mode == 2);
+            if (mode == 1)
+            {
+                _eepromPanel.BringToFront();
+            }
+            else if (mode == 2)
+            {
+                _bqPanel.BringToFront();
+            }
+            else
+            {
+                _rawPanel.BringToFront();
+            }
+        }
+
+        private Panel CreateEepromCard()
+        {
+            CardPanel card = CreateSurfaceCard();
+            card.Margin = new Padding(0);
+            card.Padding = new Padding(14, 10, 14, 12);
+
+            TableLayoutPanel body = new TableLayoutPanel();
+            body.Dock = DockStyle.Fill;
+            body.BackColor = Theme.Surface;
+            body.ColumnCount = 1;
+            body.RowCount = 5;
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            card.Controls.Add(body);
+
+            Label title;
+            Panel header = CreateCardTitleBar("器件模板 · AT24Cxx EEPROM (I2C)", Theme.Accent, out title);
+            body.Controls.Add(header, 0, 0);
+
+            FlowLayoutPanel row1 = new FlowLayoutPanel();
+            row1.Dock = DockStyle.Fill;
+            row1.BackColor = Theme.Surface;
+            row1.FlowDirection = FlowDirection.LeftToRight;
+            row1.WrapContents = false;
+            row1.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(row1, 0, 1);
+            row1.Controls.Add(CreateFieldLabel("器件地址"));
+            _eepAddrBox = CreateInputBox("0x50", 64);
+            row1.Controls.Add(_eepAddrBox);
+            row1.Controls.Add(CreateFieldLabel("地址宽度"));
+            _eepWidthCombo = new ComboBox();
+            _eepWidthCombo.DropDownStyle = ComboBoxStyle.DropDownList;
+            _eepWidthCombo.FlatStyle = FlatStyle.Flat;
+            _eepWidthCombo.BackColor = Theme.SurfaceAlt;
+            _eepWidthCombo.ForeColor = Theme.SurfaceText;
+            _eepWidthCombo.Font = Theme.BaseFont;
+            _eepWidthCombo.Width = 86;
+            _eepWidthCombo.Margin = new Padding(0, 2, 12, 0);
+            _eepWidthCombo.Items.AddRange(new object[] { "1 字节", "2 字节" });
+            _eepWidthCombo.SelectedIndex = 0;
+            row1.Controls.Add(_eepWidthCombo);
+            row1.Controls.Add(CreateFieldLabel("页大小(B)"));
+            _eepPageBox = CreateInputBox("8", 44);
+            row1.Controls.Add(_eepPageBox);
+
+            FlowLayoutPanel row2 = new FlowLayoutPanel();
+            row2.Dock = DockStyle.Fill;
+            row2.BackColor = Theme.Surface;
+            row2.FlowDirection = FlowDirection.LeftToRight;
+            row2.WrapContents = false;
+            row2.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(row2, 0, 2);
+            row2.Controls.Add(CreateFieldLabel("起始地址(HEX)"));
+            _eepStartBox = CreateInputBox("0000", 80);
+            row2.Controls.Add(_eepStartBox);
+            row2.Controls.Add(CreateFieldLabel("读长度"));
+            _eepLenBox = CreateInputBox("8", 44);
+            row2.Controls.Add(_eepLenBox);
+            _eepromReadButton = new FlatButton();
+            _eepromReadButton.Text = "读数据";
+            _eepromReadButton.Size = new Size(76, 28);
+            _eepromReadButton.Margin = new Padding(0, 0, 8, 0);
+            _eepromReadButton.Click += delegate { DoEepromRead(); };
+            row2.Controls.Add(_eepromReadButton);
+            _eepromWriteButton = new FlatButton();
+            _eepromWriteButton.Text = "写数据";
+            _eepromWriteButton.ButtonStyle = FlatButtonStyle.Primary;
+            _eepromWriteButton.Size = new Size(76, 28);
+            _eepromWriteButton.Margin = new Padding(0, 0, 0, 0);
+            _eepromWriteButton.Click += delegate { DoEepromWrite(); };
+            row2.Controls.Add(_eepromWriteButton);
+
+            FlowLayoutPanel row3 = new FlowLayoutPanel();
+            row3.Dock = DockStyle.Fill;
+            row3.BackColor = Theme.Surface;
+            row3.FlowDirection = FlowDirection.LeftToRight;
+            row3.WrapContents = false;
+            row3.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(row3, 0, 3);
+            row3.Controls.Add(CreateFieldLabel("写入数据(HEX，≤1024B)"));
+            _eepDataBox = CreateInputBox("01 02 03 04", 360);
+            row3.Controls.Add(_eepDataBox);
+
+            Panel resultWrapper = new Panel();
+            resultWrapper.Dock = DockStyle.Fill;
+            resultWrapper.BackColor = Theme.SurfaceAlt;
+            resultWrapper.Margin = new Padding(0, 4, 0, 0);
+            resultWrapper.Padding = new Padding(8, 6, 8, 6);
+            body.Controls.Add(resultWrapper, 0, 4);
+            _eepromResultBox = new TextBox();
+            _eepromResultBox.Dock = DockStyle.Fill;
+            _eepromResultBox.Multiline = true;
+            _eepromResultBox.ReadOnly = true;
+            _eepromResultBox.BorderStyle = BorderStyle.None;
+            _eepromResultBox.BackColor = Theme.SurfaceAlt;
+            _eepromResultBox.ForeColor = Theme.SurfaceText;
+            _eepromResultBox.Font = Theme.MonoFont;
+            _eepromResultBox.ScrollBars = ScrollBars.Vertical;
+            resultWrapper.Controls.Add(_eepromResultBox);
+
+            return card;
+        }
+
+        private Panel CreateBqCard()
+        {
+            CardPanel card = CreateSurfaceCard();
+            card.Margin = new Padding(0);
+            card.Padding = new Padding(14, 10, 14, 12);
+
+            TableLayoutPanel body = new TableLayoutPanel();
+            body.Dock = DockStyle.Fill;
+            body.BackColor = Theme.Surface;
+            body.ColumnCount = 1;
+            body.RowCount = 6;
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            card.Controls.Add(body);
+
+            Label title;
+            Panel header = CreateCardTitleBar("器件模板 · BQ76952 AFE (I2C，默认只读)", Theme.Accent, out title);
+            body.Controls.Add(header, 0, 0);
+
+            FlowLayoutPanel row1 = new FlowLayoutPanel();
+            row1.Dock = DockStyle.Fill;
+            row1.BackColor = Theme.Surface;
+            row1.FlowDirection = FlowDirection.LeftToRight;
+            row1.WrapContents = false;
+            row1.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(row1, 0, 1);
+            row1.Controls.Add(CreateFieldLabel("器件地址"));
+            _bqAddrBox = CreateInputBox("0x08", 64);
+            row1.Controls.Add(_bqAddrBox);
+            row1.Controls.Add(CreateFieldLabel("寄存器地址(HEX)"));
+            _bqRegBox = CreateInputBox("12", 64);
+            row1.Controls.Add(_bqRegBox);
+            row1.Controls.Add(CreateFieldLabel("长度"));
+            _bqLenBox = CreateInputBox("2", 44);
+            row1.Controls.Add(_bqLenBox);
+
+            FlowLayoutPanel row2 = new FlowLayoutPanel();
+            row2.Dock = DockStyle.Fill;
+            row2.BackColor = Theme.Surface;
+            row2.FlowDirection = FlowDirection.LeftToRight;
+            row2.WrapContents = false;
+            row2.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(row2, 0, 2);
+            row2.Controls.Add(CreateFieldLabel("写入数据(HEX)"));
+            _bqDataBox = CreateInputBox("00 00", 260);
+            row2.Controls.Add(_bqDataBox);
+
+            FlowLayoutPanel row3 = new FlowLayoutPanel();
+            row3.Dock = DockStyle.Fill;
+            row3.BackColor = Theme.Surface;
+            row3.FlowDirection = FlowDirection.LeftToRight;
+            row3.WrapContents = false;
+            row3.Padding = new Padding(0, 2, 0, 0);
+            body.Controls.Add(row3, 0, 3);
+            _bqWriteAllow = new DarkCheckBox();
+            _bqWriteAllow.Text = "允许写寄存器（危险：会修改 AFE 保护 / FET / 校准配置）";
+            _bqWriteAllow.ForeColor = Theme.Yellow;
+            _bqWriteAllow.Margin = new Padding(0, 2, 0, 0);
+            row3.Controls.Add(_bqWriteAllow);
+
+            FlowLayoutPanel row4 = new FlowLayoutPanel();
+            row4.Dock = DockStyle.Fill;
+            row4.BackColor = Theme.Surface;
+            row4.FlowDirection = FlowDirection.LeftToRight;
+            row4.WrapContents = false;
+            row4.Padding = new Padding(0, 4, 0, 0);
+            body.Controls.Add(row4, 0, 4);
+            _bqReadButton = new FlatButton();
+            _bqReadButton.Text = "读寄存器";
+            _bqReadButton.Size = new Size(86, 28);
+            _bqReadButton.Margin = new Padding(0, 0, 8, 0);
+            _bqReadButton.Click += delegate { DoBqRead(); };
+            row4.Controls.Add(_bqReadButton);
+            _bqWriteButton = new FlatButton();
+            _bqWriteButton.Text = "写寄存器";
+            _bqWriteButton.Size = new Size(86, 28);
+            _bqWriteButton.Margin = new Padding(0, 0, 10, 0);
+            _bqWriteButton.Click += delegate { DoBqWrite(); };
+            row4.Controls.Add(_bqWriteButton);
+            Label note = CreateLabel("地址 / 寄存器含义以 TI 数据手册与实板配置为准；CRC 模式未支持",
+                Theme.SmallFont, Theme.SurfaceTextDim, Theme.Surface);
+            note.Margin = new Padding(0, 7, 0, 0);
+            row4.Controls.Add(note);
+
+            Panel resultWrapper = new Panel();
+            resultWrapper.Dock = DockStyle.Fill;
+            resultWrapper.BackColor = Theme.SurfaceAlt;
+            resultWrapper.Margin = new Padding(0, 4, 0, 0);
+            resultWrapper.Padding = new Padding(8, 6, 8, 6);
+            body.Controls.Add(resultWrapper, 0, 5);
+            _bqResultBox = new TextBox();
+            _bqResultBox.Dock = DockStyle.Fill;
+            _bqResultBox.Multiline = true;
+            _bqResultBox.ReadOnly = true;
+            _bqResultBox.BorderStyle = BorderStyle.None;
+            _bqResultBox.BackColor = Theme.SurfaceAlt;
+            _bqResultBox.ForeColor = Theme.SurfaceText;
+            _bqResultBox.Font = Theme.MonoFont;
+            _bqResultBox.ScrollBars = ScrollBars.Vertical;
+            resultWrapper.Controls.Add(_bqResultBox);
+
+            return card;
+        }
+
+        private void DoEepromRead()
+        {
+            if (!EnsureReady())
+            {
+                return;
+            }
+            byte addr;
+            string error;
+            int start;
+            int length;
+            if (!ParseAddr7(_eepAddrBox.Text, out addr, out error) ||
+                !ParseHexInt(_eepStartBox.Text, 0xFFFF, out start, out error) ||
+                !ParseLengthRange(_eepLenBox.Text, 1, 1024, out length, out error))
+            {
+                _eepromResultBox.Text = "输入错误: " + error;
+                return;
+            }
+            int addrWidth = (_eepWidthCombo.SelectedIndex == 0) ? 1 : 2;
+            Stopwatch watch = Stopwatch.StartNew();
+            byte[] data;
+            byte status = DeviceTemplates.EepromRead(_mfb, addr, addrWidth, start, length, out data);
+            watch.Stop();
+            if (status == MfbProtocol.StatusOk && data != null)
+            {
+                _eepromResultBox.Text = string.Format("起始 0x{0:X4}，{1} B，耗时 {2} ms\r\n{3}",
+                    start, data.Length, watch.ElapsedMilliseconds, FormatResult(data));
+                AppendDeviceTxn("EEPROM_RD", "0x" + addr.ToString("X2"),
+                    string.Format("addr 0x{0:X4} -> {1} B", start, length),
+                    "OK (" + watch.ElapsedMilliseconds + " ms)");
+            }
+            else
+            {
+                string reason = MfbProtocol.StatusText(status);
+                _eepromResultBox.Text = "读取失败: " + reason;
+                AppendDeviceTxn("EEPROM_RD", "0x" + addr.ToString("X2"),
+                    string.Format("addr 0x{0:X4} -> {1} B", start, length),
+                    "FAIL: " + reason);
+            }
+        }
+
+        private void DoEepromWrite()
+        {
+            if (!EnsureReady())
+            {
+                return;
+            }
+            byte addr;
+            string error;
+            int start;
+            int pageSize;
+            byte[] data;
+            if (!ParseAddr7(_eepAddrBox.Text, out addr, out error) ||
+                !ParseHexInt(_eepStartBox.Text, 0xFFFF, out start, out error))
+            {
+                _eepromResultBox.Text = "输入错误: " + error;
+                return;
+            }
+            if (!int.TryParse(_eepPageBox.Text.Trim(), out pageSize) ||
+                pageSize < 1 || pageSize > 1024)
+            {
+                _eepromResultBox.Text = "输入错误: 页大小无效（1-1024）";
+                return;
+            }
+            if (!ParseHexBytesMax(_eepDataBox.Text, 1024, out data, out error))
+            {
+                _eepromResultBox.Text = "输入错误: " + error;
+                return;
+            }
+            int addrWidth = (_eepWidthCombo.SelectedIndex == 0) ? 1 : 2;
+            Stopwatch watch = Stopwatch.StartNew();
+            int pages;
+            byte status = DeviceTemplates.EepromWrite(_mfb, addr, addrWidth, pageSize, start, data, out pages);
+            watch.Stop();
+            if (status == MfbProtocol.StatusOk)
+            {
+                _eepromResultBox.Text = string.Format("写入成功: {0} B，分 {1} 页（每页等待 6 ms），耗时 {2} ms",
+                    data.Length, pages, watch.ElapsedMilliseconds);
+                AppendDeviceTxn("EEPROM_WR", "0x" + addr.ToString("X2"),
+                    string.Format("addr 0x{0:X4} <- {1} B ({2} 页)", start, data.Length, pages),
+                    "OK (" + watch.ElapsedMilliseconds + " ms)");
+            }
+            else
+            {
+                string reason = MfbProtocol.StatusText(status);
+                _eepromResultBox.Text = string.Format("写入失败（已完成 {0} 页）: {1}", pages, reason);
+                AppendDeviceTxn("EEPROM_WR", "0x" + addr.ToString("X2"),
+                    string.Format("addr 0x{0:X4} <- {1} B", start, data.Length),
+                    "FAIL: " + reason);
+            }
+        }
+
+        private void DoBqRead()
+        {
+            if (!EnsureReady())
+            {
+                return;
+            }
+            byte addr;
+            byte reg;
+            int length;
+            string error;
+            if (!ParseAddr7(_bqAddrBox.Text, out addr, out error) ||
+                !ParseHexByte(_bqRegBox.Text, out reg, out error) ||
+                !ParseLengthRange(_bqLenBox.Text, 1, 32, out length, out error))
+            {
+                _bqResultBox.Text = "输入错误: " + error;
+                return;
+            }
+            Stopwatch watch = Stopwatch.StartNew();
+            byte[] data;
+            byte status = DeviceTemplates.BqReadRegister(_mfb, addr, reg, length, out data);
+            watch.Stop();
+            if (status == MfbProtocol.StatusOk && data != null)
+            {
+                _bqResultBox.Text = string.Format("寄存器 0x{0:X2}，{1} B，耗时 {2} ms\r\n{3}",
+                    reg, data.Length, watch.ElapsedMilliseconds, FormatResult(data));
+                AppendDeviceTxn("AFE_RD", "0x" + addr.ToString("X2"),
+                    string.Format("reg 0x{0:X2} -> {1} B: {2}", reg, data.Length, HexString(data)),
+                    "OK (" + watch.ElapsedMilliseconds + " ms)");
+            }
+            else
+            {
+                string reason = MfbProtocol.StatusText(status);
+                _bqResultBox.Text = "读取失败: " + reason;
+                AppendDeviceTxn("AFE_RD", "0x" + addr.ToString("X2"),
+                    string.Format("reg 0x{0:X2} -> {1} B", reg, length),
+                    "FAIL: " + reason);
+            }
+        }
+
+        private void DoBqWrite()
+        {
+            if (!EnsureReady())
+            {
+                return;
+            }
+            byte addr;
+            byte reg;
+            byte[] data;
+            string error;
+            if (!ParseAddr7(_bqAddrBox.Text, out addr, out error) ||
+                !ParseHexByte(_bqRegBox.Text, out reg, out error))
+            {
+                _bqResultBox.Text = "输入错误: " + error;
+                return;
+            }
+            if (!ParseHexBytesMax(_bqDataBox.Text, 63, out data, out error))
+            {
+                _bqResultBox.Text = "输入错误: " + error;
+                return;
+            }
+            if (!_bqWriteAllow.Checked)
+            {
+                _bqResultBox.Text = "写操作已禁用：请先勾选「允许写寄存器」";
+                AppendDeviceTxn("AFE_WR", "0x" + addr.ToString("X2"),
+                    string.Format("reg 0x{0:X2} <- {1}", reg, HexString(data)),
+                    "BLOCKED: 未勾选允许写寄存器");
+                return;
+            }
+            Stopwatch watch = Stopwatch.StartNew();
+            byte status = DeviceTemplates.BqWriteRegister(_mfb, addr, reg, data);
+            watch.Stop();
+            if (status == MfbProtocol.StatusOk)
+            {
+                _bqResultBox.Text = string.Format("写入完成: reg 0x{0:X2} <- {1}，耗时 {2} ms",
+                    reg, HexString(data), watch.ElapsedMilliseconds);
+                AppendDeviceTxn("AFE_WR", "0x" + addr.ToString("X2"),
+                    string.Format("reg 0x{0:X2} <- {1} ({2} B)", reg, HexString(data), data.Length),
+                    "OK (" + watch.ElapsedMilliseconds + " ms)");
+            }
+            else
+            {
+                string reason = MfbProtocol.StatusText(status);
+                _bqResultBox.Text = "写入失败: " + reason;
+                AppendDeviceTxn("AFE_WR", "0x" + addr.ToString("X2"),
+                    string.Format("reg 0x{0:X2} <- {1}", reg, HexString(data)),
+                    "FAIL: " + reason);
+            }
+        }
+
+        private static void AppendLogLine(RichTextBox box, string line)
+        {
+            box.AppendText(line + Environment.NewLine);
+            box.SelectionStart = box.TextLength;
+            box.ScrollToCaret();
+        }
+
+        private void AppendDeviceTxn(string operation, string target, string data, string result)
+        {
+            string line = string.Format("[{0}] {1,-9} {2,-6} {3}  {4}",
+                DateTime.Now.ToString("HH:mm:ss.fff"), operation, target, data, result);
+            AppendLogLine(_txnLogBox, line);
+        }
+
         // ================= 工具 =================
 
         private void AppendTxn(string operation, string address, string data, string result)
@@ -1333,18 +1830,71 @@ namespace Mfb.Gui.Pages
 
         private static bool ParseLength(string text, out int length, out string error)
         {
+            return ParseLengthRange(text, 1, 64, out length, out error);
+        }
+
+        private static bool ParseLengthRange(string text, int min, int max,
+            out int length, out string error)
+        {
             length = 0;
             error = string.Empty;
             if (!int.TryParse((text ?? string.Empty).Trim(), out length) ||
-                length < 1 || length > 64)
+                length < min || length > max)
             {
-                error = "读长度无效（1-64）";
+                error = string.Format("长度无效（{0}-{1}）", min, max);
                 return false;
             }
             return true;
         }
 
+        private static bool ParseHexByte(string text, out byte value, out string error)
+        {
+            value = 0;
+            error = string.Empty;
+            string raw = (text ?? string.Empty).Trim();
+            if (raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            {
+                raw = raw.Substring(2);
+            }
+            if (raw.Length == 0 || raw.Length > 2 ||
+                !byte.TryParse(raw, NumberStyles.HexNumber,
+                    CultureInfo.InvariantCulture, out value))
+            {
+                error = "字节值无效（HEX 00-FF）";
+                return false;
+            }
+            return true;
+        }
+
+        private static bool ParseHexInt(string text, int max, out int value, out string error)
+        {
+            value = 0;
+            error = string.Empty;
+            string raw = (text ?? string.Empty).Trim();
+            if (raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            {
+                raw = raw.Substring(2);
+            }
+            int parsed;
+            if (raw.Length == 0 || raw.Length > 6 ||
+                !int.TryParse(raw, NumberStyles.HexNumber,
+                    CultureInfo.InvariantCulture, out parsed) ||
+                parsed < 0 || parsed > max)
+            {
+                error = string.Format("地址无效（HEX 0x0000-0x{0:X4}）", max);
+                return false;
+            }
+            value = parsed;
+            return true;
+        }
+
         private static bool ParseHexBytes(string text, out byte[] data, out string error)
+        {
+            return ParseHexBytesMax(text, 64, out data, out error);
+        }
+
+        private static bool ParseHexBytesMax(string text, int maxCount,
+            out byte[] data, out string error)
         {
             data = null;
             error = string.Empty;
@@ -1356,9 +1906,9 @@ namespace Mfb.Gui.Pages
                 error = "数据不能为空";
                 return false;
             }
-            if (tokens.Length > 64)
+            if (tokens.Length > maxCount)
             {
-                error = "数据超过 64 字节";
+                error = "数据超过 " + maxCount + " 字节";
                 return false;
             }
             byte[] result = new byte[tokens.Length];
