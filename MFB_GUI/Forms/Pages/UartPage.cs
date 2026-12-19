@@ -191,8 +191,8 @@ namespace Mfb.Gui.Pages
                 MfbInfo info = _mfb.Info;
                 if (info != null)
                 {
-                    AppendSystemLine(string.Format("已识别 MFB 协议 v{0}.{1}，当前工作模式：{2}",
-                        info.FirmwareMajor, info.FirmwareMinor,
+                    AppendSystemLine(string.Format("已连接 MFB 固件 {0}（协议 v{1}），当前工作模式：{2}",
+                        AppInfo.FirmwareVersionText(info), info.ProtocolVersion,
                         MfbProtocol.ModeName(info.ActiveMode)), Theme.TextDim);
                     if (info.ActiveMode != MfbProtocol.ModeUart)
                     {

@@ -39,11 +39,12 @@ namespace Mfb.Gui.Forms
         private FlatButton _modeButton;
         private Panel _contentPanel;
         private Label _statusConnLabel;
+        private Label _statusFwLabel;
 
         public MainForm()
         {
             AutoScaleMode = AutoScaleMode.Dpi;
-            Text = "MFB Studio — STM32F103 Multi-Function Board Utility";
+            Text = "MFB Studio " + AppInfo.GuiVersionText + " — STM32F103 Multi-Function Board Utility";
             ClientSize = new Size(1400, 800);
             MinimumSize = new Size(1220, 740);
             StartPosition = FormStartPosition.Manual;
@@ -470,6 +471,8 @@ namespace Mfb.Gui.Forms
             left.Controls.Add(_statusConnLabel);
 
             left.Controls.Add(CreateStatusLabel("USB FS · 12 Mbps", Theme.TextDim));
+            _statusFwLabel = CreateStatusLabel("固件: --", Theme.TextMuted);
+            left.Controls.Add(_statusFwLabel);
 
             FlowLayoutPanel right = new FlowLayoutPanel();
             right.Dock = DockStyle.Right;
@@ -480,7 +483,7 @@ namespace Mfb.Gui.Forms
             right.Padding = new Padding(0, 6, 14, 0);
             statusBar.Controls.Add(right);
 
-            right.Controls.Add(CreateStatusLabel("MFB Studio v0.1.0", Theme.TextMuted));
+            right.Controls.Add(CreateStatusLabel("MFB Studio " + AppInfo.GuiVersionText, Theme.TextMuted));
 
             return statusBar;
         }
@@ -700,6 +703,23 @@ namespace Mfb.Gui.Forms
                 return;
             }
             UpdateModeButton(info);
+            UpdateFirmwareVersion(info);
+        }
+
+        private void UpdateFirmwareVersion(MfbInfo info)
+        {
+            if (_statusFwLabel == null)
+            {
+                return;
+            }
+            if (info == null || !_mfb.IsProtocolAvailable)
+            {
+                _statusFwLabel.Text = "固件: --";
+                _statusFwLabel.ForeColor = Theme.TextMuted;
+                return;
+            }
+            _statusFwLabel.Text = "固件: " + AppInfo.FirmwareVersionText(info);
+            _statusFwLabel.ForeColor = Theme.TextDim;
         }
 
         private void UpdateModeButton(MfbInfo info)

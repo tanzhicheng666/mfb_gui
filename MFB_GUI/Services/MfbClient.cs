@@ -12,11 +12,21 @@ namespace Mfb.Gui.Services
         public byte ProtocolVersion { get; set; }
         public byte FirmwareMajor { get; set; }
         public byte FirmwareMinor { get; set; }
+        public byte FirmwarePatch { get; set; }
         public byte ActiveMode { get; set; }
         public byte Capabilities { get; set; }
         public byte I2cRole { get; set; }
         public byte I2cSpeedCode { get; set; }
         public byte I2cOwnAddr7 { get; set; }
+
+        /// <summary>固件版本号文本，如 "0.7.1"。</summary>
+        public string FirmwareVersion
+        {
+            get
+            {
+                return string.Format("{0}.{1}.{2}", FirmwareMajor, FirmwareMinor, FirmwarePatch);
+            }
+        }
     }
 
     /// <summary>
@@ -170,6 +180,7 @@ namespace Mfb.Gui.Services
                 info.I2cRole = resp[6];
                 info.I2cSpeedCode = resp[7];
                 info.I2cOwnAddr7 = resp[8];
+                info.FirmwarePatch = (resp.Length >= 10) ? resp[9] : (byte)0;
             }
 
             lock (_sync)
