@@ -34,11 +34,8 @@ namespace Mfb.Gui.Pages
 
         // ---- Master ----
         private TextBox _txBox;
-        private TextBox _readLenBox;
         private TextBox _resultBox;
         private FlatButton _writeButton;
-        private FlatButton _readButton;
-        private FlatButton _xferButton;
         private RichTextBox _txnLogBox;
         private Label _stateLabel;
 
@@ -354,17 +351,16 @@ namespace Mfb.Gui.Pages
             body.Dock = DockStyle.Fill;
             body.BackColor = Theme.Surface;
             body.ColumnCount = 1;
-            body.RowCount = 5;
+            body.RowCount = 4;
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 28F));
-            body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             card.Controls.Add(body);
 
             Label title;
-            Panel header = CreateCardTitleBar("SPI 传输（MOSI 同步收 MISO）", Theme.Accent, out title);
+            Panel header = CreateCardTitleBar("SPI 写（发送同时同步收 MISO）", Theme.Accent, out title);
             body.Controls.Add(header, 0, 0);
 
             FlowLayoutPanel txFields = new FlowLayoutPanel();
@@ -380,18 +376,6 @@ namespace Mfb.Gui.Pages
             _txBox.Margin = new Padding(0, 3, 0, 0);
             txFields.Controls.Add(_txBox);
 
-            FlowLayoutPanel readFields = new FlowLayoutPanel();
-            readFields.Dock = DockStyle.Fill;
-            readFields.BackColor = Theme.Surface;
-            readFields.FlowDirection = FlowDirection.LeftToRight;
-            readFields.WrapContents = false;
-            readFields.Padding = new Padding(0, 4, 0, 0);
-            body.Controls.Add(readFields, 0, 2);
-
-            readFields.Controls.Add(CreateFieldLabel("读长度（「读(FF)」发送的 0xFF 哑元字节数）"));
-            _readLenBox = CreateInputBox("4", 60);
-            readFields.Controls.Add(_readLenBox);
-
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.Dock = DockStyle.Fill;
             buttons.BackColor = Theme.Surface;
@@ -402,32 +386,18 @@ namespace Mfb.Gui.Pages
 
             _writeButton = new FlatButton();
             _writeButton.Text = "写";
-            _writeButton.Size = new Size(64, 28);
-            _writeButton.Margin = new Padding(0, 0, 8, 0);
+            _writeButton.ButtonStyle = FlatButtonStyle.Primary;
+            _writeButton.Size = new Size(80, 28);
+            _writeButton.Margin = new Padding(0, 0, 0, 0);
             _writeButton.Click += delegate { DoMasterWrite(); };
             buttons.Controls.Add(_writeButton);
-
-            _readButton = new FlatButton();
-            _readButton.Text = "读(FF)";
-            _readButton.Size = new Size(76, 28);
-            _readButton.Margin = new Padding(0, 0, 8, 0);
-            _readButton.Click += delegate { DoMasterRead(); };
-            buttons.Controls.Add(_readButton);
-
-            _xferButton = new FlatButton();
-            _xferButton.Text = "全双工";
-            _xferButton.ButtonStyle = FlatButtonStyle.Primary;
-            _xferButton.Size = new Size(80, 28);
-            _xferButton.Margin = new Padding(0, 0, 0, 0);
-            _xferButton.Click += delegate { DoMasterXfer(); };
-            buttons.Controls.Add(_xferButton);
 
             Panel resultWrapper = new Panel();
             resultWrapper.Dock = DockStyle.Fill;
             resultWrapper.BackColor = Theme.SurfaceAlt;
             resultWrapper.Margin = new Padding(0, 4, 0, 0);
             resultWrapper.Padding = new Padding(8, 6, 8, 6);
-            body.Controls.Add(resultWrapper, 0, 4);
+            body.Controls.Add(resultWrapper, 0, 3);
             _resultBox = new TextBox();
             _resultBox.Dock = DockStyle.Fill;
             _resultBox.Multiline = true;
@@ -779,8 +749,6 @@ namespace Mfb.Gui.Pages
             _masterPanel.Visible = (_role == MfbProtocol.SpiRoleMaster);
             _slavePanel.Visible = (_role == MfbProtocol.SpiRoleSlave);
             _writeButton.Enabled = spiMode;
-            _readButton.Enabled = spiMode;
-            _xferButton.Enabled = spiMode;
             _slaveTxButton.Enabled = spiMode;
             _regRefreshButton.Enabled = spiMode;
             _slaveRxClearButton.Enabled = spiMode;
@@ -969,8 +937,10 @@ namespace Mfb.Gui.Pages
             watch.Stop();
             if (status == MfbProtocol.StatusOk && rx != null)
             {
-                SetResult("写入完成 (" + tx.Length + " B)\r\n发送: " + HexString(tx) +
-                    "\r\n同时收到 RX: " + HexString(rx) + "\r\n耗时 " + watch.ElapsedMilliseconds + " ms");
+                SetResult("写入完成 (" + tx.Length + " B)\r\nTX: " + HexString(tx) +
+                    "\r\nRX(同时收到): " + HexString(rx) +
+                    "\r\nASCII: " + AsciiString(rx) +
+                    "\r\n耗时 " + watch.ElapsedMilliseconds + " ms");
                 AppendMasterTxn("WRITE", HexString(tx), HexString(rx),
                     "OK (" + watch.ElapsedMilliseconds + " ms)");
             }
@@ -979,79 +949,6 @@ namespace Mfb.Gui.Pages
                 string reason = MfbProtocol.StatusText(status);
                 SetResult("写入失败: " + reason);
                 AppendMasterTxn("WRITE", HexString(tx), "--", "FAIL: " + reason);
-            }
-        }
-
-        private void DoMasterRead()
-        {
-            if (!EnsureReady())
-            {
-                return;
-            }
-            string error;
-            int length;
-            if (!ParseLength(_readLenBox.Text, out length, out error))
-            {
-                SetResult("输入错误: " + error);
-                AppendMasterTxn("READ", "--", "--", "输入错误: " + error);
-                return;
-            }
-            byte[] tx = new byte[length];
-            for (int index = 0; index < length; index++)
-            {
-                tx[index] = 0xFF;
-            }
-
-            Stopwatch watch = Stopwatch.StartNew();
-            byte[] rx;
-            byte status = _mfb.SpiMasterXfer(tx, out rx);
-            watch.Stop();
-            if (status == MfbProtocol.StatusOk && rx != null)
-            {
-                SetResult(FormatResult(rx) + "\r\n耗时 " + watch.ElapsedMilliseconds + " ms");
-                AppendMasterTxn("READ", length + " B 0xFF", HexString(rx),
-                    "OK (" + watch.ElapsedMilliseconds + " ms)");
-            }
-            else
-            {
-                string reason = MfbProtocol.StatusText(status);
-                SetResult("读取失败: " + reason);
-                AppendMasterTxn("READ", length + " B 0xFF", "--", "FAIL: " + reason);
-            }
-        }
-
-        private void DoMasterXfer()
-        {
-            if (!EnsureReady())
-            {
-                return;
-            }
-            byte[] tx;
-            string error;
-            if (!ParseHexBytes(_txBox.Text, out tx, out error))
-            {
-                SetResult("输入错误: " + error);
-                AppendMasterTxn("XFER", "--", "--", "输入错误: " + error);
-                return;
-            }
-
-            Stopwatch watch = Stopwatch.StartNew();
-            byte[] rx;
-            byte status = _mfb.SpiMasterXfer(tx, out rx);
-            watch.Stop();
-            if (status == MfbProtocol.StatusOk && rx != null)
-            {
-                SetResult("全双工完成 (" + tx.Length + " B)\r\nTX: " + HexString(tx) +
-                    "\r\nRX: " + HexString(rx) + "\r\nASCII: " + AsciiString(rx) +
-                    "\r\n耗时 " + watch.ElapsedMilliseconds + " ms");
-                AppendMasterTxn("XFER", HexString(tx), HexString(rx),
-                    "OK (" + watch.ElapsedMilliseconds + " ms)");
-            }
-            else
-            {
-                string reason = MfbProtocol.StatusText(status);
-                SetResult("全双工失败: " + reason);
-                AppendMasterTxn("XFER", HexString(tx), "--", "FAIL: " + reason);
             }
         }
 
@@ -1532,11 +1429,6 @@ namespace Mfb.Gui.Pages
         private void SetResult(string text)
         {
             _resultBox.Text = text;
-        }
-
-        private static bool ParseLength(string text, out int length, out string error)
-        {
-            return ParseLengthRange(text, 1, 64, out length, out error);
         }
 
         private static bool ParseLengthRange(string text, int min, int max,
