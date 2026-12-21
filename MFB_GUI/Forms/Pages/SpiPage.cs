@@ -805,6 +805,20 @@ namespace Mfb.Gui.Pages
             }
         }
 
+        private void RefreshSlaveStatusOnly()
+        {
+            if (!EnsureReady() || _role != MfbProtocol.SpiRoleSlave)
+            {
+                return;
+            }
+            SpiState state;
+            if (_mfb.SpiGetState(out state) == MfbProtocol.StatusOk && state != null)
+            {
+                UpdateStateLabels(state);
+                RefreshSlaveRegs();
+            }
+        }
+
         private void UpdateStateLabels(SpiState state)
         {
             if (state == null)
@@ -1058,7 +1072,7 @@ namespace Mfb.Gui.Pages
                     _pendingRxData = data;
                     AppendLogLine(_slaveRxBox, string.Format("[{0}] RX {1} B: {2}",
                         DateTime.Now.ToString("HH:mm:ss.fff"), data.Length, HexString(data)));
-                    RefreshState();
+                    RefreshSlaveStatusOnly();
                     break;
 
                 case MfbProtocol.SpiEventTxDone:
@@ -1072,12 +1086,12 @@ namespace Mfb.Gui.Pages
                     {
                         AppendSlaveTxn("TX", new byte[0], data);
                     }
-                    RefreshState();
+                    RefreshSlaveStatusOnly();
                     break;
 
                 case MfbProtocol.SpiEventError:
                     AppendActiveLog("ERROR 溢出或总线错误");
-                    RefreshState();
+                    RefreshSlaveStatusOnly();
                     break;
 
                 default:
