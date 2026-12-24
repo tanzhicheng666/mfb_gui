@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO.Ports;
@@ -56,6 +57,11 @@ namespace Mfb.Gui.Pages
         private bool _receiveLineHasPayload;
         private bool _rxPendingCr;
         private int _rxHexBytesOnLine;
+        private readonly object _rxLock = new object();
+        private readonly List<byte> _rxPending = new List<byte>();
+        private bool _rxDrainScheduled;
+        private readonly StringBuilder _segBuilder = new StringBuilder();
+        private Color _segColor = Color.Empty;
 
         /// <summary>
         /// 串口当前是否已打开。
@@ -1092,18 +1098,94 @@ namespace Mfb.Gui.Pages
 
         private void OnDataReceived(byte[] data)
         {
-            if (InvokeRequired)
+            if (data == null || data.Length == 0)
             {
-                BeginInvoke(new Action<byte[]>(OnDataReceived), data);
                 return;
             }
 
-            _rxBytes += data.Length;
+            /* 串口线程收到数据先入队，只调度一次 UI 批量刷新，
+               避免每帧/每字节一次 BeginInvoke 把 UI 消息队列塞满（BUG-001）。 */
+            bool schedule = false;
+            lock (_rxLock)
+            {
+                _rxPending.AddRange(data);
+                if (!_rxDrainScheduled)
+                {
+                    _rxDrainScheduled = true;
+                    schedule = true;
+                }
+            }
+
+            if (schedule)
+            {
+                try
+                {
+                    BeginInvoke(new Action(DrainPendingRx));
+                }
+                catch (InvalidOperationException)
+                {
+                    lock (_rxLock)
+                    {
+                        _rxDrainScheduled = false;
+                    }
+                }
+            }
+        }
+
+        private void DrainPendingRx()
+        {
+            if (_receiveBox == null || _receiveBox.IsDisposed)
+            {
+                lock (_rxLock)
+                {
+                    _rxPending.Clear();
+                    _rxDrainScheduled = false;
+                }
+                return;
+            }
+
+            byte[] chunk;
+            lock (_rxLock)
+            {
+                if (_rxPending.Count == 0)
+                {
+                    _rxDrainScheduled = false;
+                    return;
+                }
+                chunk = _rxPending.ToArray();
+                _rxPending.Clear();
+            }
+
+            _rxBytes += chunk.Length;
             UpdateCounters();
 
             _rxFlushTimer.Stop();
             _rxFlushTimer.Start();
-            AppendReceivedStream(data);
+            AppendReceivedStream(chunk);
+
+            bool reschedule;
+            lock (_rxLock)
+            {
+                reschedule = _rxPending.Count > 0;
+                if (!reschedule)
+                {
+                    _rxDrainScheduled = false;
+                }
+            }
+            if (reschedule)
+            {
+                try
+                {
+                    BeginInvoke(new Action(DrainPendingRx));
+                }
+                catch (InvalidOperationException)
+                {
+                    lock (_rxLock)
+                    {
+                        _rxDrainScheduled = false;
+                    }
+                }
+            }
         }
 
         private void OnRxFlushTimerTick(object sender, EventArgs e)
@@ -1255,6 +1337,7 @@ namespace Mfb.Gui.Pages
             }
 
             TrimReceiveBoxIfNeeded();
+            FlushReceiveSegment();
 
             if (!_receiveAtLineStart)
             {
@@ -1285,79 +1368,86 @@ namespace Mfb.Gui.Pages
                 return;
             }
 
-            TrimReceiveBoxIfNeeded();
-
-            if (_hexReceiveCheck.Checked)
+            try
             {
-                for (int index = 0; index < data.Length; index++)
+                TrimReceiveBoxIfNeeded();
+
+                if (_hexReceiveCheck.Checked)
                 {
-                    byte value = data[index];
+                    for (int index = 0; index < data.Length; index++)
+                    {
+                        byte value = data[index];
 
-                    if (_rxHexBytesOnLine >= HexBytesPerLine)
-                    {
-                        EndReceiveLine();
-                    }
-                    if (_rxPendingCr && value != 0x0A)
-                    {
-                        _rxPendingCr = false;
-                        EndReceiveLine();
-                    }
+                        if (_rxHexBytesOnLine >= HexBytesPerLine)
+                        {
+                            EndReceiveLine();
+                        }
+                        if (_rxPendingCr && value != 0x0A)
+                        {
+                            _rxPendingCr = false;
+                            EndReceiveLine();
+                        }
 
-                    EnsureReceivePrefix();
-                    if (_receiveLineHasPayload)
-                    {
-                        AppendReceiveText(" ", Theme.Text);
-                    }
-                    AppendReceiveText(value.ToString("X2"), Theme.Text);
-                    _receiveLineHasPayload = true;
-                    _rxHexBytesOnLine++;
+                        EnsureReceivePrefix();
+                        if (_receiveLineHasPayload)
+                        {
+                            EmitReceiveText(" ", Theme.Text);
+                        }
+                        EmitReceiveText(value.ToString("X2"), Theme.Text);
+                        _receiveLineHasPayload = true;
+                        _rxHexBytesOnLine++;
 
-                    if (value == 0x0A)
-                    {
-                        _rxPendingCr = false;
-                        EndReceiveLine();
+                        if (value == 0x0A)
+                        {
+                            _rxPendingCr = false;
+                            EndReceiveLine();
+                        }
+                        else if (value == 0x0D)
+                        {
+                            _rxPendingCr = true;
+                        }
                     }
-                    else if (value == 0x0D)
+                }
+                else
+                {
+                    for (int index = 0; index < data.Length; index++)
                     {
-                        _rxPendingCr = true;
+                        byte value = data[index];
+                        if (value == 0x0D)
+                        {
+                            _rxPendingCr = true;
+                            continue;
+                        }
+                        if (value == 0x0A)
+                        {
+                            _rxPendingCr = false;
+                            if (!_receiveAtLineStart)
+                            {
+                                EndReceiveLine();
+                            }
+                            continue;
+                        }
+                        if (_rxPendingCr)
+                        {
+                            _rxPendingCr = false;
+                            if (!_receiveAtLineStart)
+                            {
+                                EndReceiveLine();
+                            }
+                        }
+
+                        EnsureReceivePrefix();
+                        string text = (value >= 0x20 && value <= 0x7E)
+                            ? ((char)value).ToString()
+                            : ".";
+                        EmitReceiveText(text, Theme.Text);
+                        _receiveLineHasPayload = true;
                     }
                 }
             }
-            else
+            finally
             {
-                for (int index = 0; index < data.Length; index++)
-                {
-                    byte value = data[index];
-                    if (value == 0x0D)
-                    {
-                        _rxPendingCr = true;
-                        continue;
-                    }
-                    if (value == 0x0A)
-                    {
-                        _rxPendingCr = false;
-                        if (!_receiveAtLineStart)
-                        {
-                            EndReceiveLine();
-                        }
-                        continue;
-                    }
-                    if (_rxPendingCr)
-                    {
-                        _rxPendingCr = false;
-                        if (!_receiveAtLineStart)
-                        {
-                            EndReceiveLine();
-                        }
-                    }
-
-                    EnsureReceivePrefix();
-                    string text = (value >= 0x20 && value <= 0x7E)
-                        ? ((char)value).ToString()
-                        : ".";
-                    AppendReceiveText(text, Theme.Text);
-                    _receiveLineHasPayload = true;
-                }
+                FlushReceiveSegment();
             }
 
             ScrollReceiveToEnd();
@@ -1371,19 +1461,55 @@ namespace Mfb.Gui.Pages
             }
             if (_timestampCheck.Checked)
             {
-                AppendReceiveText("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] ", Theme.TextMuted);
+                EmitReceiveText("[" + DateTime.Now.ToString("HH:mm:ss.fff") + "] ", Theme.TextMuted);
             }
-            AppendReceiveText("RX ", Theme.Green);
+            EmitReceiveText("RX ", Theme.Green);
             _receiveAtLineStart = false;
             _receiveLineHasPayload = false;
         }
 
         private void EndReceiveLine()
         {
-            AppendReceiveText(Environment.NewLine, Theme.Text);
+            EmitReceiveText(Environment.NewLine, Theme.Text);
+            FlushReceiveSegment();
             _receiveAtLineStart = true;
             _receiveLineHasPayload = false;
             _rxHexBytesOnLine = 0;
+        }
+
+        private void EmitReceiveText(string text, Color color)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return;
+            }
+            if (_segBuilder.Length > 0 && color != _segColor)
+            {
+                FlushReceiveSegment();
+            }
+            if (_segBuilder.Length == 0)
+            {
+                _segColor = color;
+            }
+            _segBuilder.Append(text);
+        }
+
+        private void FlushReceiveSegment()
+        {
+            if (_segBuilder.Length == 0)
+            {
+                return;
+            }
+            if (_receiveBox == null || _receiveBox.IsDisposed)
+            {
+                _segBuilder.Length = 0;
+                return;
+            }
+            _receiveBox.SelectionStart = _receiveBox.TextLength;
+            _receiveBox.SelectionLength = 0;
+            _receiveBox.SelectionColor = _segColor;
+            _receiveBox.AppendText(_segBuilder.ToString());
+            _segBuilder.Length = 0;
         }
 
         private void AppendReceiveText(string text, Color color)
@@ -1420,6 +1546,11 @@ namespace Mfb.Gui.Pages
 
         private void ClearReceiveLog()
         {
+            lock (_rxLock)
+            {
+                _rxPending.Clear();
+            }
+            _segBuilder.Length = 0;
             if (_receiveBox != null && !_receiveBox.IsDisposed)
             {
                 _receiveBox.Clear();
@@ -1433,6 +1564,7 @@ namespace Mfb.Gui.Pages
             {
                 _rxFlushTimer.Stop();
             }
+            _segBuilder.Length = 0;
             _receiveAtLineStart = true;
             _receiveLineHasPayload = false;
             _rxPendingCr = false;

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace Mfb.Gui.Services
 {
@@ -8,7 +8,7 @@ namespace Mfb.Gui.Services
     /// </summary>
     public static class AppInfo
     {
-        public const string GuiVersion = "0.2.6";
+        public const string GuiVersion = "0.2.7";
 
         public static string GuiVersionText
         {
