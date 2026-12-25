@@ -45,6 +45,7 @@ namespace Mfb.Gui.Forms
         {
             AutoScaleMode = AutoScaleMode.Dpi;
             Text = "MFB Studio " + AppInfo.GuiVersionText + " — STM32F103 Multi-Function Board Utility";
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             ClientSize = new Size(1400, 800);
             MinimumSize = new Size(1220, 740);
             StartPosition = FormStartPosition.Manual;

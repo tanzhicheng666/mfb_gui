@@ -68,7 +68,7 @@ namespace Mfb.Gui.Services
         {
             if (upperDeviceId.Contains("PID_5740"))
             {
-                return "MFB 协议固件";
+                return "协议固件";   /* ToString() prepends "MFB " */
             }
             if (upperDeviceId.Contains("PID_5743"))
             {

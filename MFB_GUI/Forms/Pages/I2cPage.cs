@@ -1119,7 +1119,7 @@ namespace Mfb.Gui.Pages
             }
             if (regAddr.Length > 2)
             {
-                error = "寄存器地址只能是 1~2 字节（8 位如 00，16 位如 00 01，高字节在前）";
+                error = "寄存器地址只能是 1~2 字节（通常 1 字节 8 位指针如 00；2 字节时首字节为指针、第 2 字节按写入数据处理）";
                 SetResult("输入错误: " + error);
                 AppendTxn("WR_READ", "--", HexString(regAddr), "输入错误: " + error);
                 return;
